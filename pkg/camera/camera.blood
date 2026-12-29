@@ -1,17 +1,44 @@
-/// The chase camera. Grey-box: a fixed offset behind the car, eased.
+/// The chase camera: it trails the car, looks further ahead and widens its view with speed, and
+/// turns towards the dish while the car is at a station.
 namespace camera
 
-const DISTANCE: f32 = 11.0
-const HEIGHT: f32 = 6.5
 const NEAR: f32 = 0.3
 const FAR: f32 = 260.0
-const FOV: f32 = 0.96
+
+const DISTANCE: f32 = 10.5
+const HEIGHT: f32 = 5.6
+/// How far ahead of the car the camera looks, at rest and at full speed.
+const LOOK_REST: f32 = 2.5
+const LOOK_FULL: f32 = 6.5
+const LOOK_HEIGHT: f32 = 1.0
+
+/// The speed at which the view is widest without a boost: `car`'s top speed.
+const FULL_SPEED: f32 = 15.0
+const FOV_REST: f32 = 0.96
+const FOV_FULL: f32 = 1.257
+/// Added at one and a half times full speed.
+const FOV_BOOST: f32 = 0.12
+const FOV_STATION: f32 = 0.12
+/// The view never widens faster than this, a little under 40 degrees per second.
+const FOV_RATE: f32 = 0.68
+
+/// How much of the way to the dish the camera looks.
+const FOCUS: f32 = 0.42
+
+/// Eases per second.
+const SWING: f32 = 3.6
+/// The most it swings, in radians per second.
+const SWING_MOST: f32 = 3.2
+const FOLLOW: f32 = 5.0
+const AIM: f32 = 6.0
+/// The share of the way from the car's heading to its direction of travel that the camera takes.
+const TRAVEL: f32 = 0.35
 
 pub fn new_camera(aspect: f32) -> core.CameraState {
     let cam = core.CameraState {
         eye: math.Vec3.new(0.0, HEIGHT, -DISTANCE)
-        target: math.Vec3.ZERO
-        fov_y: FOV
+        target: math.Vec3.new(0.0, LOOK_HEIGHT, LOOK_REST)
+        fov_y: FOV_REST
         aspect
         view: math.Mat4.IDENTITY
         proj: math.Mat4.IDENTITY
@@ -23,18 +50,56 @@ pub fn new_camera(aspect: f32) -> core.CameraState {
 
 /// Follows the car. `focus` is the station the car is at, if any. `cam.aspect` is set by the caller.
 pub fn update(mut cam: core.CameraState, car: core.CarState, focus: Option<math.Vec2>, dt: f32) {
-    let ahead = core.forward(car.yaw)
-    let eye = car.pos.sub(ahead.scale(DISTANCE)).add(math.Vec3.new(0.0, HEIGHT, 0.0))
-    let look = car.pos.add(ahead.scale(3.0)).add(math.Vec3.new(0.0, 1.0, 0.0))
-    let target = if focus is .Some(f) { look.lerp(core.lift(f, 1.0), 0.35) } else { look }
+    let v = core.ground(car.vel)
+    let speed = v.length()
+    let fast = std.f32.clamp(speed / FULL_SPEED, 0.0, 1.0)
+
+    let look = car.pos.add(core.forward(car.yaw).scale(std.f32.lerp(LOOK_REST, LOOK_FULL, fast)))
+    look.y = car.pos.y * 0.5 + LOOK_HEIGHT
+    let fov = FOV_REST + (FOV_FULL - FOV_REST) * core.ease_in_out(fast)
+        + FOV_BOOST * std.f32.clamp(speed / FULL_SPEED * 2.0 - 2.0, 0.0, 1.0)
+    if focus is .Some(f) {
+        // Passing through at speed only glances at the dish.
+        look = look.lerp(core.lift(f, LOOK_HEIGHT), FOCUS * (1.0 - 0.6 * fast))
+        fov -= FOV_STATION
+    }
+
     if car.respawned {
-        cam.eye = eye
-        cam.target = target
+        cam.eye = car.pos.sub(core.forward(car.yaw).scale(DISTANCE)).add(math.Vec3.new(0.0, HEIGHT, 0.0))
+        cam.target = look
+        cam.fov_y = fov
     } else if dt > 0.0 {
-        cam.eye = cam.eye.lerp(eye, core.approach(4.0, dt))
-        cam.target = cam.target.lerp(target, core.approach(8.0, dt))
+        // Moving along with the car first leaves only its turns and hops to ease out.
+        let along = core.lift(v.scale(dt), 0.0)
+        cam.target = cam.target.add(along).lerp(look, core.approach(AIM, dt))
+        if !car.falling { cam.eye = chase(cam.eye.add(along), car, speed, dt) }
+        let change = (fov - cam.fov_y) * core.approach(4.0, dt)
+        cam.fov_y += std.f32.clamp(change, -FOV_RATE * dt, FOV_RATE * dt)
     }
     refresh(mut cam)
+}
+
+/// The eye swung round the car towards its back, at an eased distance and height.
+priv fn chase(eye: math.Vec3, car: core.CarState, speed: f32, dt: f32) -> math.Vec3 {
+    let want = car.yaw
+    // Reversing keeps the view, sliding turns it a little towards where the car is going.
+    if car.speed > 2.0 && speed > 2.0 {
+        want += turn_between(car.yaw, core.yaw_of(core.ground(car.vel))) * TRAVEL
+    }
+    let back = core.ground(car.pos).sub(core.ground(eye))
+    let far = back.length()
+    let now = if far > 0.01 { core.yaw_of(back) } else { want }
+    let yaw = now + std.f32.clamp(turn_between(now, want) * core.approach(SWING, dt), -SWING_MOST * dt, SWING_MOST * dt)
+    let k = core.approach(FOLLOW, dt)
+    let gone = std.f32.lerp(far, DISTANCE, k)
+    let up = std.f32.lerp(eye.y, HEIGHT + car.pos.y * 0.4, k)
+    let from = car.pos.sub(core.forward(yaw).scale(gone))
+    math.Vec3.new(from.x, up, from.z)
+}
+
+/// The shorter way round from one yaw to another, from -PI to PI.
+priv fn turn_between(from: f32, to: f32) -> f32 {
+    std.f32.rem_euclid(to - from + std.f32.PI, std.f32.TAU) - std.f32.PI
 }
 
 /// Whether a sphere can be on screen. May say yes for one just outside a corner of the view.
