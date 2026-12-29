@@ -1,5 +1,41 @@
 namespace camera
 
+const FRAME: f32 = 1.0 / 60.0
+
+fn car_at(speed: f32) -> core.CarState {
+    core.CarState {
+        pos: math.Vec3.ZERO
+        yaw: 0.0
+        pitch: 0.0
+        roll: 0.0
+        vel: math.Vec3.new(0.0, 0.0, speed)
+        speed
+        steer: 0.0
+        wheel_spin: 0.0
+        drift: 0.0
+        surface: .Cloth
+        airborne: false
+        falling: false
+        respawned: false
+    }
+}
+
+/// Follows a car that keeps its velocity.
+fn follow(mut cam: core.CameraState, mut c: core.CarState, focus: Option<math.Vec2>, frames: u32) {
+    for _ in 0..frames {
+        c.pos = c.pos.add(c.vel.scale(FRAME))
+        update(mut cam, c, focus, FRAME)
+    }
+}
+
+fn degrees(cam: core.CameraState) -> f32 { cam.fov_y * 180.0 / std.f32.PI }
+
+/// Where a point lands on screen, from -1 to 1 each way.
+fn on_screen(cam: core.CameraState, p: math.Vec3) -> math.Vec2 {
+    let clip = cam.view_proj.mul_vec4(p.extend(1.0))
+    math.Vec2.new(clip.x / clip.w, clip.y / clip.w)
+}
+
 test "sees what is ahead and not what is behind or far aside" {
     let cam = new_camera(1.6)
     assert visible(cam, math.Vec3.new(0.0, 0.0, 10.0), 1.0)
@@ -8,8 +44,125 @@ test "sees what is ahead and not what is behind or far aside" {
     assert visible(cam, math.Vec3.new(80.0, 0.0, 0.0), 90.0)
 }
 
+test "visible follows the camera and its aspect" {
+    let cam = new_camera(2.2)
+    let c = car_at(0.0)
+    c.yaw = std.f32.HALF_PI
+    c.respawned = true
+    update(mut cam, c, .None, FRAME)
+    assert visible(cam, math.Vec3.new(20.0, 0.0, 0.0), 1.0)
+    assert !visible(cam, math.Vec3.new(-40.0, 0.0, 0.0), 1.0)
+    let side = math.Vec3.new(8.0, 0.0, 14.0)
+    assert visible(cam, side, 0.1)
+    cam.aspect = 0.7
+    update(mut cam, c, .None, FRAME)
+    assert !visible(cam, side, 0.1)
+}
+
 test "a broken aspect still gives finite matrices" {
     for aspect in [0.0f32, std.f32.NAN, 1000.0] {
         assert new_camera(aspect).view_proj.is_finite()
     }
+}
+
+test "the field of view is 55 degrees at rest, 72 at top speed and changes smoothly" {
+    let cam = new_camera(1.6)
+    let c = car_at(0.0)
+    follow(mut cam, mut c, .None, 120)
+    assert (degrees(cam) - 55.0).abs() < 2.0
+    for speed in [FULL_SPEED, 0.0] {
+        c.vel = math.Vec3.new(0.0, 0.0, speed)
+        c.speed = speed
+        for _ in 0..240u32 {
+            let old = degrees(cam)
+            follow(mut cam, mut c, .None, 1)
+            assert (degrees(cam) - old).abs() <= 40.0 * FRAME + 0.01
+        }
+        assert (degrees(cam) - if speed > 0.0 { 72.0 } else { 55.0 }).abs() < 3.0
+    }
+}
+
+test "a boost widens the view a little more, within reason" {
+    let cam = new_camera(1.6)
+    let c = car_at(FULL_SPEED * 3.0)
+    follow(mut cam, mut c, .None, 300)
+    assert degrees(cam) > 73.0 && degrees(cam) < 82.0
+}
+
+test "at a station the view narrows and turns to the dish, keeping the car in it" {
+    let cam = new_camera(1.6)
+    let c = car_at(0.0)
+    follow(mut cam, mut c, .None, 120)
+    let wide = degrees(cam)
+    let looked = cam.target
+    for dish in [math.Vec2.new(7.0, 0.0), math.Vec2.new(-4.0, 6.0), math.Vec2.new(0.0, -7.5)] {
+        follow(mut cam, mut c, .Some(dish), 180)
+        assert degrees(cam) < wide - 3.0
+        assert core.ground(cam.target).distance(dish) < core.ground(looked).distance(dish) - 1.0
+        let at = on_screen(cam, math.Vec3.Y)
+        assert at.x.abs() < 0.7 && at.y.abs() < 0.8
+    }
+}
+
+test "the camera stays behind a car at speed, looking further ahead" {
+    let cam = new_camera(1.6)
+    let c = car_at(0.0)
+    follow(mut cam, mut c, .None, 120)
+    let ahead = cam.target.z - c.pos.z
+    assert cam.eye.z < c.pos.z - 5.0 && cam.eye.y > 3.0
+    c.vel = math.Vec3.new(0.0, 0.0, FULL_SPEED)
+    c.speed = FULL_SPEED
+    follow(mut cam, mut c, .None, 240)
+    assert cam.target.z - c.pos.z > ahead + 1.0
+    let gap = c.pos.z - cam.eye.z
+    assert gap > 6.0 && gap < 16.0
+}
+
+test "the camera swings round behind a turned car without a jump" {
+    let cam = new_camera(1.6)
+    let c = car_at(0.0)
+    follow(mut cam, mut c, .None, 60)
+    c.yaw = 3.0
+    for _ in 0..240u32 {
+        let old = cam.eye
+        follow(mut cam, mut c, .None, 1)
+        assert cam.eye.distance(old) < 1.0
+        assert core.ground(cam.eye).distance(core.ground(c.pos)) > 5.0
+    }
+    assert cam.eye.sub(c.pos).dot(core.forward(3.0)) < -8.0
+}
+
+test "a respawn jumps" {
+    let cam = new_camera(1.6)
+    let c = car_at(0.0)
+    follow(mut cam, mut c, .None, 240)
+    let settled = cam.eye
+    c.pos = math.Vec3.new(50.0, 0.0, 30.0)
+    c.respawned = true
+    update(mut cam, c, .None, FRAME)
+    assert cam.eye.distance(settled.add(c.pos)) < 0.5
+}
+
+test "the camera stays above the table while the car falls" {
+    let cam = new_camera(1.6)
+    let c = car_at(5.0)
+    follow(mut cam, mut c, .None, 60)
+    c.falling = true
+    c.vel = math.Vec3.new(0.0, -14.0, 5.0)
+    for _ in 0..50u32 {
+        follow(mut cam, mut c, .None, 1)
+        assert cam.eye.y > 3.0
+    }
+    assert cam.target.y < 0.0
+}
+
+test "odd frame times are safe" {
+    let cam = new_camera(1.6)
+    let c = car_at(10.0)
+    follow(mut cam, mut c, .None, 30)
+    let old = cam
+    for dt in [0.0f32, -1.0, std.f32.NAN] { update(mut cam, c, .None, dt) }
+    assert cam.eye == old.eye && cam.target == old.target && cam.fov_y == old.fov_y
+    update(mut cam, c, .None, 5.0)
+    assert cam.view_proj.is_finite()
 }

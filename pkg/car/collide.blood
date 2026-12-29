@@ -1,63 +1,160 @@
 /// Circles against the table's colliders, and the props the car knocks about.
 namespace car
 
-const PROP_FRICTION: f32 = 2.0
+const PROP_BOUNCE: f32 = 0.45
+const PROP_FALL_DEPTH: f32 = 150.0
+/// Taken with the car's mass as 1.
+const PROP_KICK: f32 = 1.25
+/// The share of a hit that goes upwards, and the most it can be.
+const PROP_LIFT: f32 = 0.28
+const PROP_MAX_LIFT: f32 = 4.5
 
-/// `p` moved out of every collider a circle of `radius` there would touch.
-priv fn push_out(p: math.Vec2, radius: f32, colliders: [core.Collider]) -> math.Vec2 {
+/// `p` moved out of every collider that a circle of `radius` at height `y` there would touch, and
+/// whether that worked. It fails between solids too close together.
+priv fn push_out(p: math.Vec2, radius: f32, y: f32, colliders: [core.Collider]) -> (math.Vec2, bool) {
     let at = p
-    for c in colliders {
-        // A box is handled as its nearest point, which a circle must stay `radius` away from.
-        let local = core.to_local(at, c.pos, c.yaw)
-        let (nearest, reach) = match c.shape {
-            .Circle => (c.pos, radius + c.radius)
-            .Box => (core.from_local(local.clamp(c.half.neg(), c.half), c.pos, c.yaw), radius)
+    // Leaving one solid can enter another, so go round a few times.
+    for _ in 0..4u32 {
+        let touched = false
+        for c in colliders {
+            if y >= c.height { continue }
+            let (away, depth) = exit(at, radius, c)
+            if depth > 0.0001 {
+                at = at.add(away.scale(depth))
+                touched = true
+            }
         }
-        let gap = at.sub(nearest)
-        if gap.length() < reach {
-            let inside = gap.length() < 0.0001
-            let away = if inside { core.ground(core.forward(c.yaw)) } else { gap.normalize_or_zero() }
-            let depth = if inside && c.shape == .Box { reach + c.half.y - local.y } else { reach - gap.length() }
-            at = at.add(away.scale(depth))
-        }
+        if !touched { return (at, true) }
     }
-    at
+    for c in colliders {
+        if y >= c.height { continue }
+        let (_, depth) = exit(at, radius, c)
+        if depth > 0.005 { return (at, false) }
+    }
+    (at, true)
 }
 
-priv fn step_props(mut dyn: Vec<core.DynProp>, c: core.CarState, l: core.Layout, dt: f32) {
+/// The shortest way out of `c` for a circle, as a direction and a distance; 0 or less if clear.
+priv fn exit(p: math.Vec2, radius: f32, c: core.Collider) -> (math.Vec2, f32) {
+    if c.shape == .Circle {
+        let gap = p.sub(c.pos)
+        let far = gap.length()
+        let away = if far < 0.0001 { math.Vec2.X } else { gap.scale(1.0 / far) }
+        return (away, radius + c.radius - far)
+    }
+    let local = core.to_local(p, c.pos, c.yaw)
+    let nearest = local.clamp(c.half.neg(), c.half)
+    let gap = local.sub(nearest)
+    let far = gap.length()
+    // A circle whose centre is inside leaves through the nearest side.
+    let side = c.half.x - local.x.abs()
+    let end = c.half.y - local.y.abs()
+    let (away, depth) = if far > 0.0001 {
+        (gap.scale(1.0 / far), radius - far)
+    } else if side < end {
+        (math.Vec2.new(std.f32.copysign(1.0, local.x), 0.0), radius + side)
+    } else {
+        (math.Vec2.new(0.0, std.f32.copysign(1.0, local.y)), radius + end)
+    }
+    (core.from_local(away, math.Vec2.ZERO, c.yaw), depth)
+}
+
+/// Moves the awake props and knocks away those the car touches. Returns where it hit a sugar cube.
+priv fn step_props(mut dyn: Vec<core.DynProp>, mut c: core.CarState, l: core.Layout, dt: f32) -> Option<math.Vec3> {
+    let dust: Option<math.Vec3> = .None
     for d in mut dyn {
-        let gap = core.ground(d.pos).sub(core.ground(c.pos))
-        let reach = d.radius + core.CAR_RADIUS
-        if gap.length() < reach && d.pos.y > -1.0 {
-            let away = gap.normalize_or_zero()
-            d.pos = d.pos.add(core.lift(away.scale(reach - gap.length()), 0.0))
-            d.vel = core.lift(away.scale(c.speed.abs() * 1.3), 0.0)
-            d.awake = true
-        }
-        if d.awake {
-            step_prop(mut d, l, dt)
-        }
+        let hit = !c.falling && knock(mut d, mut c)
+        if hit && d.kind == .SugarCube { dust = .Some(d.pos.add(math.Vec3.new(0.0, d.radius, 0.0))) }
+        if d.awake { step_prop(mut d, l, dt) }
+    }
+    dust
+}
+
+/// Pushes a prop out of the car's way. True if the car struck it with some speed.
+priv fn knock(mut d: core.DynProp, mut c: core.CarState) -> bool {
+    let gap = core.ground(d.pos).sub(core.ground(c.pos))
+    let reach = d.radius + core.CAR_RADIUS
+    let far = gap.length()
+    let apart = d.pos.y < -0.5 || c.pos.y > d.pos.y + d.radius * 2.0 || d.pos.y > c.pos.y + core.prop_size(.Car).y
+    if far >= reach || apart { return false }
+    let away = if far < 0.0001 { core.ground(core.forward(c.yaw)) } else { gap.scale(1.0 / far) }
+    d.pos = d.pos.add(core.lift(away.scale(reach - far), 0.0))
+    d.awake = true
+    let closing = core.ground(c.vel).sub(core.ground(d.vel)).dot(away)
+    if closing <= 0.0 { return false }
+    let mass = std.f32.max(d.mass, 0.01)
+    let kick = closing * PROP_KICK / (1.0 + mass)
+    d.vel = d.vel.add(core.lift(away.scale(kick), 0.0))
+    c.vel = c.vel.sub(core.lift(away.scale(kick * mass), 0.0))
+    c.speed = c.vel.dot(core.forward(c.yaw))
+    if closing < 2.0 { return false }
+    d.vel.y = std.f32.max(d.vel.y, std.f32.min(closing * PROP_LIFT / (1.0 + mass * 2.0), PROP_MAX_LIFT))
+    true
+}
+
+/// How fast a prop on the table loses speed: cubes scrape, round things roll on.
+priv fn prop_friction(kind: core.PropKind) -> f32 {
+    match kind {
+        .Tomato => 2.5
+        .Olive => 3.0
+        _ => 11.0
     }
 }
 
 priv fn step_prop(mut d: core.DynProp, l: core.Layout, dt: f32) {
-    let off = d.pos.x.abs() > l.half_x || d.pos.z.abs() > l.half_z
-    if off {
-        d.vel.y -= 25.0 * dt
+    let over = d.pos.x.abs() > l.half_x || d.pos.z.abs() > l.half_z
+    let down = d.pos.y < 0.0
+    let flying = down || over || d.pos.y > 0.0 || d.vel.y > 0.0
+    if flying {
+        d.vel.y -= GRAVITY * dt
     } else {
-        d.vel = d.vel.scale(std.f32.exp(-PROP_FRICTION * dt))
+        let v = core.ground(d.vel)
+        let speed = v.length()
+        let slower = std.f32.max(speed - prop_friction(d.kind) * dt, 0.0)
+        d.vel = if speed > 0.0 { d.vel.scale(slower / speed) } else { math.Vec3.ZERO }
     }
     d.pos = d.pos.add(d.vel.scale(dt))
-    if off {
-        d.awake = d.pos.y > -40.0
+    if down || (over && d.pos.y < 0.0) {
+        d.awake = d.pos.y > -PROP_FALL_DEPTH
+        spin(mut d, dt)
         return
     }
-    d.pos = core.lift(push_out(core.ground(d.pos), d.radius, l.colliders), d.pos.y)
+    if d.pos.y < 0.0 {
+        d.pos.y = 0.0
+        d.vel.y = if d.vel.y < -2.0 { -d.vel.y * PROP_BOUNCE } else { 0.0 }
+    }
+
+    let at = core.ground(d.pos)
+    let (clear, _) = push_out(at, d.radius, d.pos.y, l.colliders)
+    if clear != at {
+        d.pos = core.lift(clear, d.pos.y)
+        let normal = clear.sub(at).normalize_or_zero()
+        let into = -core.ground(d.vel).dot(normal)
+        if into > 0.0 { d.vel = d.vel.add(core.lift(normal.scale(into * (1.0 + PROP_BOUNCE)), 0.0)) }
+    }
+    spin(mut d, dt)
+    settle(mut d, dt)
+}
+
+/// Rolls a prop the way it moves.
+priv fn spin(mut d: core.DynProp, dt: f32) {
+    let v = core.ground(d.vel)
+    let speed = v.length()
+    if speed < 0.2 { return }
+    d.yaw = core.yaw_of(v)
+    d.roll = std.f32.rem_euclid(d.roll + speed / d.radius * dt, std.f32.TAU)
+}
+
+/// Lays a slow cube flat on a side, and puts a prop that has stopped to sleep.
+priv fn settle(mut d: core.DynProp, dt: f32) {
     let speed = d.vel.length()
-    if speed > 0.1 {
-        d.yaw = core.yaw_of(core.ground(d.vel))
-        d.roll = std.f32.rem_euclid(d.roll + speed / d.radius * dt, std.f32.TAU)
-    } else {
+    let tilt: f32 = 0.0
+    if d.kind == .SugarCube && speed < 3.0 {
+        let flat = std.f32.round(d.roll / std.f32.HALF_PI) * std.f32.HALF_PI
+        d.roll = std.f32.lerp(d.roll, flat, core.approach(18.0, dt))
+        tilt = (d.roll - flat).abs()
+    }
+    if speed < 0.05 && d.pos.y == 0.0 && tilt < 0.005 {
         d.vel = math.Vec3.ZERO
         d.awake = false
     }
