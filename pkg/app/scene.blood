@@ -1,0 +1,91 @@
+/// The list of things to draw.
+namespace app
+
+/// Grows bounding spheres, so shadows and bouncing dishes don't pop at the screen's edge.
+const CULL_MARGIN: f32 = 1.5
+
+priv fn draw_item(kind: core.PropKind, model: math.Mat4, tint: math.Vec3) -> core.DrawItem {
+    core.DrawItem { mesh: kind.index(), material: props.material(kind), model, tint }
+}
+
+priv fn build_statics(l: core.Layout) -> Vec<Static> {
+    let out: Vec<Static> = []
+    for p in l.statics {
+        let size = core.prop_size(p.kind).scale(p.scale)
+        let turn = math.Quat.from_rotation_y(p.yaw)
+        let model = math.Mat4.from_scale_rotation_translation(math.Vec3.splat(p.scale), turn, p.pos)
+        out.push(Static {
+            item: draw_item(p.kind, model, p.tint)
+            center: p.pos.add(math.Vec3.new(0.0, size.y * 0.5, 0.0))
+            radius: math.Vec3.new(size.x, size.y * 0.5, size.z).length()
+        })
+    }
+    out
+}
+
+/// Fills `g.items` with what the main or the mirrored camera can see.
+priv fn build_items(mut g: Game, mirror: core.CameraState) {
+    g.items.clear()
+    let table_scale = math.Vec3.new(g.layout.half_x / core.TABLE_HALF_X, 1.0, g.layout.half_z / core.TABLE_HALF_Z)
+    let table = math.Mat4.from_translation(math.Vec3.new(0.0, -core.TABLE_THICKNESS, 0.0)).mul(math.Mat4.from_scale(table_scale))
+    g.items.push(draw_item(.Table, table, core.WHITE))
+    g.items.push(draw_item(.Track, math.Mat4.IDENTITY, core.WHITE))
+
+    let bouncing = bouncing_dish(g)
+    for s in g.statics {
+        if camera.visible(g.cam, s.center, s.radius * CULL_MARGIN) || camera.visible(mirror, s.center, s.radius * CULL_MARGIN) {
+            let item = s.item
+            if bouncing == .Some(item.mesh) { item.model = item.model.mul(bounce_scale(g.bounce)) }
+            g.items.push(item)
+        }
+    }
+    for d in g.dyn_props {
+        if camera.visible(g.cam, d.pos, d.radius * 3.0) || camera.visible(mirror, d.pos, d.radius * 3.0) {
+            g.items.push(draw_item(d.kind, rolled(d), core.WHITE))
+        }
+    }
+    push_car(mut g.items, g.car)
+}
+
+/// The mesh of the dish that was just found.
+priv fn bouncing_dish(g: Game) -> Option<u32> {
+    if g.bounce <= 0.0 { return .None }
+    .Some(core.station_prop(g.last_station?).index())
+}
+
+priv fn bounce_scale(left: f32) -> math.Mat4 {
+    let t = left / BOUNCE_TIME
+    let stretch = std.f32.sin((1.0 - t) * std.f32.TAU * 2.0) * 0.18 * t
+    math.Mat4.from_scale(math.Vec3.new(1.0 - stretch * 0.5, 1.0 + stretch, 1.0 - stretch * 0.5))
+}
+
+/// A knocked prop turns about its centre, `radius` above the ground.
+priv fn rolled(d: core.DynProp) -> math.Mat4 {
+    let up = math.Vec3.new(0.0, d.radius, 0.0)
+    math.Mat4.from_translation(d.pos.add(up))
+        .mul(math.Mat4.from_rotation_y(d.yaw))
+        .mul(math.Mat4.from_rotation_x(d.roll))
+        .mul(math.Mat4.from_translation(up.neg()))
+}
+
+priv fn push_car(mut items: Vec<core.DrawItem>, c: core.CarState) {
+    let body = math.Mat4.from_translation(c.pos)
+        .mul(math.Mat4.from_rotation_y(c.yaw))
+        .mul(math.Mat4.from_rotation_x(c.pitch))
+        .mul(math.Mat4.from_rotation_z(c.roll))
+    items.push(draw_item(.Car, body, core.WHITE))
+    let axle = math.Vec3.new(0.0, core.WHEEL_RADIUS, 0.0)
+    for side in [-1.0f32, 1.0] {
+        for end in [-1.0f32, 1.0] {
+            // Steering right turns the wheels towards -x, which is a negative yaw.
+            let turn = if end > 0.0 { -c.steer * 0.45 } else { 0.0 }
+            let wheel = math.Mat4.from_translation(c.pos)
+                .mul(math.Mat4.from_rotation_y(c.yaw))
+                .mul(math.Mat4.from_translation(math.Vec3.new(side * core.WHEEL_X, core.WHEEL_RADIUS, end * core.WHEEL_Z)))
+                .mul(math.Mat4.from_rotation_y(turn))
+                .mul(math.Mat4.from_rotation_x(c.wheel_spin))
+                .mul(math.Mat4.from_translation(axle.neg()))
+            items.push(draw_item(.Wheel, wheel, core.WHITE))
+        }
+    }
+}

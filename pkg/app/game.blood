@@ -1,0 +1,237 @@
+/// The game's state and its frame loop.
+namespace app
+
+const PARTICLE_CAPACITY: u32 = 600
+const MAX_FRAME: f32 = 0.1
+
+/// `fx.ambient` runs on this clock, so its rates don't depend on the frame rate.
+const AMBIENT_TICK: f32 = 1.0 / 30.0
+const SPARKLE_TICKS: u32 = 12
+
+const BOUNCE_TIME: f32 = 0.8
+
+/// Frame times are averaged over this long at the start to choose the quality level.
+const PROBE_TIME: f32 = 2.0
+const SLOW_FRAME: f32 = 1.0 / 40.0
+const SMALL_SCREEN: u32 = 500
+
+/// A layout prop ready to draw, with the sphere that bounds it.
+priv struct Static {
+    item: core.DrawItem
+    center: math.Vec3
+    radius: f32
+}
+
+pub struct Game {
+    priv lang: u32
+    priv layout: core.Layout
+    priv statics: Vec<Static>
+    priv dyn_props: Vec<core.DynProp>
+    priv car: core.CarState
+    priv cam: core.CameraState
+    priv input: core.Input
+    priv particles: fx.Particles
+    priv renderer: gfx.Renderer
+    priv quality: core.Quality
+    priv width: u32
+    priv height: u32
+    priv time: f32
+    priv ambient_ticks: u32
+    priv ambient_due: f32
+    priv probe_time: f32
+    priv probe_frames: u32
+
+    /// Bit `n` is set once section `n` has been found.
+    priv found: u32
+    priv at_station: Option<u32>
+    priv last_station: Option<u32>
+    priv bounce: f32
+
+    // Reused every frame.
+    priv emits: Vec<core.EmitRequest>
+    priv items: Vec<core.DrawItem>
+    priv particle_floats: Vec<f32>
+}
+
+priv fn new_game(seed: u64, lang: u32, w: u32, h: u32) -> Game needs { host.Gl, host.Ui } {
+    let layout = world.generate(seed)
+    let quality: core.Quality = if std.num.min(w, h) < SMALL_SCREEN { .Low } else { .High }
+    let g = Game {
+        lang
+        statics: build_statics(layout)
+        dyn_props: layout.dyn_props.clone()
+        car: car.new_car(layout)
+        cam: camera.new_camera(aspect_of(w, h))
+        input: core.Input { steer: 0.0, throttle: 0.0, brake: 0.0, buttons: 0 }
+        particles: fx.Particles.new(PARTICLE_CAPACITY)
+        renderer: gfx.Renderer.new(quality)
+        quality
+        width: w
+        height: h
+        time: 0.0
+        ambient_ticks: 0
+        ambient_due: 0.0
+        probe_time: 0.0
+        probe_frames: 0
+        found: 0
+        at_station: .None
+        last_station: .None
+        bounce: 0.0
+        emits: []
+        items: []
+        particle_floats: []
+        layout
+    }
+    fill_renderer(mut g)
+    settle_camera(mut g)
+    send_texts(g)
+    g
+}
+
+priv fn aspect_of(w: u32, h: u32) -> f32 { std.num.max(w, 1).to_f32() / std.num.max(h, 1).to_f32() }
+
+priv fn fill_renderer(mut g: Game) needs { host.Gl } {
+    for kind in core.PROP_KINDS {
+        if kind != .Track { g.renderer.upload(kind.index(), props.build(kind)) }
+    }
+    g.renderer.upload(core.PropKind.Track.index(), props.track_mesh(g.layout.track))
+    g.renderer.resize(g.width, g.height)
+}
+
+/// Lets the camera catch up with a car that has just been put somewhere.
+priv fn settle_camera(mut g: Game) {
+    for _ in 0..60u32 { camera.update(mut g.cam, g.car, .None, MAX_FRAME) }
+}
+
+/// A new table in the same page.
+priv fn regenerate(mut g: Game, seed: u64) needs { host.Gl, host.Ui } {
+    g.layout = world.generate(seed)
+    g.statics = build_statics(g.layout)
+    g.dyn_props = g.layout.dyn_props.clone()
+    g.car = car.new_car(g.layout)
+    g.cam = camera.new_camera(g.cam.aspect)
+    g.particles = fx.Particles.new(PARTICLE_CAPACITY)
+    g.found = 0
+    g.at_station = .None
+    g.last_station = .None
+    g.bounce = 0.0
+    g.renderer.upload(core.PropKind.Track.index(), props.track_mesh(g.layout.track))
+    settle_camera(mut g)
+    host.Ui.hide_card()
+    send_progress(g)
+}
+
+priv fn resize(mut g: Game, w: u32, h: u32) needs { host.Gl } {
+    g.width = w
+    g.height = h
+    g.cam.aspect = aspect_of(w, h)
+    g.renderer.resize(w, h)
+}
+
+priv fn frame(mut g: Game, dt_seen: f32) needs { host.Gl, host.Ui } {
+    // The comparison is also false for NaN.
+    let dt = if dt_seen > 0.0 { std.f32.min(dt_seen, MAX_FRAME) } else { 0.0 }
+    g.time += dt
+    g.emits.clear()
+
+    car.step(mut g.car, g.input, g.layout, mut g.dyn_props, mut g.emits, dt)
+    g.input.buttons = 0
+    if g.car.respawned { return_to_station(mut g) }
+
+    camera.update(mut g.cam, g.car, focus(g), dt)
+    visit_stations(mut g)
+    g.bounce = std.f32.max(g.bounce - dt, 0.0)
+
+    ambient(mut g, dt)
+    g.particles.step(g.emits.view_of(), dt)
+    g.particle_floats.clear()
+    g.particles.write(mut g.particle_floats)
+
+    let mirror = fx.mirror_view(g.cam, core.MIRROR_Y)
+    build_items(mut g, mirror)
+    g.renderer.render(gfx.Frame {
+        camera: g.cam
+        mirror_camera: mirror
+        items: g.items.view_of()
+        particles: g.particle_floats.view_of()
+        time: g.time
+        mirror_y: core.MIRROR_Y
+    })
+    probe_quality(mut g, dt)
+}
+
+/// `car` puts a lost car back at the start. Once a station has been visited, it goes there
+/// instead: on the track beside the dish, facing along the loop.
+priv fn return_to_station(mut g: Game) {
+    let .Some(section) = g.last_station else { return }
+    for s in g.layout.stations {
+        if s.section == section {
+            let (at, yaw) = world.nearest_on_track(g.layout.track, s.pos)
+            g.car.pos = core.lift(at, 0.0)
+            g.car.yaw = yaw
+        }
+    }
+}
+
+priv fn focus(g: Game) -> Option<math.Vec2> {
+    let section = g.at_station?
+    for s in g.layout.stations {
+        if s.section == section { return .Some(s.pos) }
+    }
+    .None
+}
+
+/// Shows and hides cards as the car comes and goes, and counts finds.
+priv fn visit_stations(mut g: Game) needs { host.Ui } {
+    let now: Option<u32> = if g.car.falling { .None } else { world.station_at(g.layout, core.ground(g.car.pos)) }
+    if now == g.at_station { return }
+    g.at_station = now
+    let .Some(section) = now else {
+        host.Ui.hide_card()
+        return
+    }
+    g.last_station = now
+    send_card(g, section)
+    if g.found & (1u32 << section) != 0 { return }
+    g.found |= 1u32 << section
+    g.bounce = BOUNCE_TIME
+    send_progress(g)
+    let all = g.found.popcount() == core.SECTION_COUNT
+    send_toast(content.ui_text(if all { .ToastAll } else { .ToastFound }, g.lang))
+    for s in g.layout.stations {
+        if s.section == section { emit_find(mut g.emits, s, .Crumb, 24) }
+        if all { emit_find(mut g.emits, s, .Sparkle, 16) }
+    }
+}
+
+priv fn emit_find(mut emits: Vec<core.EmitRequest>, s: core.Station, kind: core.ParticleKind, count: u32) {
+    let top = core.prop_size(core.station_prop(s.section)).y
+    emits.push(core.EmitRequest { kind, pos: core.lift(s.pos, top), vel: math.Vec3.new(0.0, 5.0, 0.0), count })
+}
+
+/// Runs the table's own effects, and the sparkles that mark dishes nobody has found yet.
+priv fn ambient(mut g: Game, dt: f32) {
+    g.ambient_due += dt
+    while g.ambient_due >= AMBIENT_TICK {
+        g.ambient_due -= AMBIENT_TICK
+        g.ambient_ticks = g.ambient_ticks.wrapping_add(1)
+        fx.ambient(g.layout, g.ambient_ticks.to_f32() * AMBIENT_TICK, mut g.emits)
+        if g.ambient_ticks % SPARKLE_TICKS == 0 {
+            for s in g.layout.stations {
+                if g.found & (1u32 << s.section) == 0 { emit_find(mut g.emits, s, .Sparkle, 1) }
+            }
+        }
+    }
+}
+
+/// Drops to low quality once if the first seconds run slowly.
+priv fn probe_quality(mut g: Game, dt: f32) needs { host.Gl } {
+    if g.quality == .Low || g.probe_time >= PROBE_TIME { return }
+    g.probe_time += dt
+    g.probe_frames += 1
+    if g.probe_time >= PROBE_TIME && g.probe_time / g.probe_frames.to_f32() > SLOW_FRAME {
+        g.quality = .Low
+        g.renderer = gfx.Renderer.new(.Low)
+        fill_renderer(mut g)
+    }
+}

@@ -1,0 +1,59 @@
+/// The functions the page calls. Each takes the game out of its box, works on it and puts it back.
+/// If one traps, the game is lost and later calls do nothing; the page shows the list instead.
+///
+/// Sizes are drawing-buffer pixels.
+namespace app
+
+@export("game_init")
+pub fn game_init(seed: u64, lang: u32, w: u32, h: u32) -> u64 needs { host.Gl, host.Ui } {
+    std.hot.box_new(new_game(seed, lang, w, h))
+}
+
+/// `dpr` is already part of the pixel sizes.
+@export("game_resize")
+pub fn game_resize(handle: u64, w: u32, h_px: u32, dpr: f32) needs { host.Gl, host.Ui } {
+    let _ = dpr
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
+    resize(mut g, w, h_px)
+    let _ = std.hot.try_box_put<Game>(handle, move g)
+}
+
+/// Remembers the controls for the next frame. Bits of `buttons` are presses, not holds; they add
+/// up until a frame has used them.
+@export("game_input")
+pub fn game_input(handle: u64, steer: f32, throttle: f32, brake: f32, buttons: u32) {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
+    g.input = core.Input {
+        steer: axis(steer, -1.0)
+        throttle: axis(throttle, 0.0)
+        brake: axis(brake, 0.0)
+        buttons: g.input.buttons | buttons
+    }
+    let _ = std.hot.try_box_put<Game>(handle, move g)
+}
+
+@export("game_frame")
+pub fn game_frame(handle: u64, dt: f32) needs { host.Gl, host.Ui } {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
+    frame(mut g, dt)
+    let _ = std.hot.try_box_put<Game>(handle, move g)
+}
+
+@export("game_set_lang")
+pub fn game_set_lang(handle: u64, lang: u32) needs { host.Ui } {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
+    set_lang(mut g, lang)
+    let _ = std.hot.try_box_put<Game>(handle, move g)
+}
+
+@export("game_regen")
+pub fn game_regen(handle: u64, seed: u64) needs { host.Gl, host.Ui } {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
+    regenerate(mut g, seed)
+    let _ = std.hot.try_box_put<Game>(handle, move g)
+}
+
+/// A control value within `lo` to 1; NaN counts as 0.
+priv fn axis(x: f32, lo: f32) -> f32 {
+    if x.is_nan() { 0.0 } else { std.f32.clamp(x, lo, 1.0) }
+}

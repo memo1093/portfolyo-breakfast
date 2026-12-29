@@ -1,0 +1,36 @@
+/// Text and progress sent to the page.
+namespace app
+
+priv fn send_texts(g: Game) needs { host.Ui } {
+    for i in 0..content.UI_KEYS.len() {
+        let text = std.bytes.of_str(content.ui_text(content.UI_KEYS[i], g.lang))
+        host.Ui.set_text(i.to_u32(), text.view_of())
+    }
+    host.Ui.list_clear()
+    for section in 0..core.SECTION_COUNT {
+        let title = std.bytes.of_str(content.card_title(section, g.lang))
+        let body = std.bytes.of_str(content.card_body(section, g.lang))
+        host.Ui.list_add(title.view_of(), body.view_of())
+    }
+    send_progress(g)
+}
+
+priv fn send_card(g: Game, section: u32) needs { host.Ui } {
+    let title = std.bytes.of_str(content.card_title(section, g.lang))
+    let body = std.bytes.of_str(content.card_body(section, g.lang))
+    host.Ui.show_card(section, title.view_of(), body.view_of())
+}
+
+priv fn send_progress(g: Game) needs { host.Ui } {
+    host.Ui.set_progress(g.found.popcount(), core.SECTION_COUNT)
+}
+
+priv fn send_toast(text: str) needs { host.Ui } {
+    host.Ui.toast(std.bytes.of_str(text).view_of())
+}
+
+priv fn set_lang(mut g: Game, lang: u32) needs { host.Ui } {
+    g.lang = lang
+    send_texts(g)
+    if g.at_station is .Some(section) { send_card(g, section) }
+}
