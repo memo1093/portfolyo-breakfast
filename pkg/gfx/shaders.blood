@@ -1,38 +1,363 @@
-/// GLSL sources.
+/// GLSL sources. `vertex` and `fragment` put the version line, the switches and the shared code
+/// in front of a body.
+///
+/// Colours leave every blended shader premultiplied, for `blend_func(ONE, ONE_MINUS_SRC_ALPHA)`.
+/// That keeps the canvas opaque and lets a shader add light by returning a small alpha.
 namespace gfx
 
+/// Switches, each a line for the top of a shader.
+///
+/// `SHADOWS`: sample the shadow map. `CLIP`: drop what lies below `u_clip_y`. `GLASS`: see-through.
+/// `CONTENTS`: only what is inside a glass.
+/// `REFLECT`: sample the mirrored scene.
+const SHADOWS: str = "#define SHADOWS\n"
+const CLIP: str = "#define CLIP\n"
+const GLASS: str = "#define GLASS\n"
+const CONTENTS: str = "#define CONTENTS\n"
+const REFLECT: str = "#define REFLECT\n"
+
+priv fn vertex(body: str) -> str { "#version 300 es\nprecision highp float;\n${body}" }
+
+priv fn fragment(switches: str, body: str) -> str {
+    let palette = "${constant("SKY", core.SKY)}${constant("CREAM", core.CREAM)}${constant("PEACH", core.PEACH)}${constant("BLUSH", core.BLUSH)}${constant("LILAC", core.LILAC)}${constant("BUTTER", core.BUTTER)}${constant("LIGHT", light_dir())}"
+    "#version 300 es\n${switches}precision highp float;\nprecision highp sampler2DShadow;\n${palette}${SHARED}${body}"
+}
+
+priv fn constant(name: str, v: math.Vec3) -> str { "const vec3 ${name} = vec3(${v.x}, ${v.y}, ${v.z});\n" }
+
 /// Attributes 0 to 3 are the `core.VERTEX_FLOATS` layout.
-const MESH_VS: str = r#"#version 300 es
+const MESH_VS: str = r#"
 layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec2 a_uv;
 layout(location = 3) in vec3 a_color;
 uniform mat4 u_view_proj;
 uniform mat4 u_model;
+uniform vec3 u_tint;
+out vec3 v_world;
 out vec3 v_normal;
+out vec2 v_uv;
 out vec3 v_color;
+flat out vec2 v_center;
 void main() {
+    vec4 world = u_model * vec4(a_pos, 1.0);
+    v_world = world.xyz;
     v_normal = mat3(u_model) * a_normal;
-    v_color = a_color;
-    gl_Position = u_view_proj * u_model * vec4(a_pos, 1.0);
+    v_uv = a_uv;
+    v_color = a_color * u_tint;
+    v_center = u_model[3].xz;
+    gl_Position = u_view_proj * world;
 }
 "#
 
-const MESH_FS: str = r#"#version 300 es
-precision highp float;
+const DEPTH_VS: str = r#"
+layout(location = 0) in vec3 a_pos;
+uniform mat4 u_view_proj;
+uniform mat4 u_model;
+void main() { gl_Position = u_view_proj * u_model * vec4(a_pos, 1.0); }
+"#
+
+const DEPTH_FS: str = r#"
+void main() {}
+"#
+
+/// Noise, the room around the table, shadows and the toy lighting.
+const SHARED: str = r#"
+float hash(vec2 p) {
+    p = fract(p * vec2(0.1231, 0.4562));
+    p += dot(p, p.yx + 19.19);
+    return fract((p.x + p.y) * p.x * 7.13);
+}
+
+float noise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+
+float cloudy(vec2 p) { return noise(p) * 0.6 + noise(p * 2.1 + 7.3) * 0.28 + noise(p * 4.3 + 3.1) * 0.12; }
+
+// The kitchen as seen along d: a pastel wall, a warm floor and the glow of a window.
+vec3 room(vec3 d) {
+    vec3 wall = mix(CREAM, SKY, smoothstep(0.02, 0.5, d.y));
+    vec3 ground = mix(PEACH, mix(BLUSH, LILAC, 0.6), smoothstep(0.05, 0.75, -d.y));
+    vec3 c = mix(ground, wall, smoothstep(-0.12, 0.06, d.y));
+    return c + BUTTER * 0.22 * pow(max(dot(d, LIGHT), 0.0), 6.0);
+}
+
+#ifdef SHADOWS
+uniform mat4 u_shadow;
+uniform sampler2DShadow u_shadow_map;
+
+// 1 in the light, 0 in shadow. Shadows fade out towards the edge of the map.
+float sunlit(vec3 p, vec3 n) {
+    vec3 s = (u_shadow * vec4(p + n * 0.07, 1.0)).xyz;
+    float edge = max(abs(s.x), abs(s.y));
+    if (edge >= 1.0) return 1.0;
+    vec3 at = s * 0.5 + 0.5;
+    vec2 texel = 1.7 / vec2(textureSize(u_shadow_map, 0));
+    float sum = 0.0;
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++)
+            sum += texture(u_shadow_map, vec3(at.xy + (vec2(x, y) - 1.5) * texel, at.z - 0.0008));
+    return mix(sum / 16.0, 1.0, smoothstep(0.8, 0.98, edge));
+}
+#else
+float sunlit(vec3 p, vec3 n) { return 1.0; }
+#endif
+
+// Half-Lambert with lilac shade, a rim light, and a highlight as strong as gloss. v points to the eye.
+vec3 toy_light(vec3 albedo, vec3 n, vec3 v, float sun, float gloss) {
+    float facing = dot(n, LIGHT);
+    float wrapped = facing * 0.5 + 0.5;
+    // Faces turned from the light are dark already; the map would only add noise there.
+    float s = mix(1.0, sun, smoothstep(-0.1, 0.25, facing));
+    float lit = wrapped * wrapped * mix(0.27, 1.0, s);
+    vec3 c = albedo * mix(vec3(0.70, 0.63, 0.77), vec3(1.01, 0.99, 0.95), smoothstep(0.0, 0.8, lit));
+
+    float away = 1.0 - max(dot(n, v), 0.0);
+    float upright = 1.0 - smoothstep(0.85, 1.0, n.y);
+    c += mix(CREAM, SKY, 0.4) * pow(away, 3.0) * 0.32 * upright * (0.6 + 0.4 * n.y);
+
+    float shine = pow(max(dot(n, normalize(LIGHT + v)), 0.0), 60.0);
+    c += vec3(1.0, 0.97, 0.9) * smoothstep(0.15, 0.85, shine) * 0.55 * gloss * s;
+    c = mix(c, room(reflect(-v, n)), gloss * (0.05 + 0.3 * pow(away, 4.0)));
+    return c;
+}
+
+// Far things sink softly into the room.
+vec3 haze(vec3 c, vec3 to_eye) {
+    float far = length(to_eye);
+    return mix(c, room(-to_eye / far), 0.55 * smoothstep(40.0, 150.0, far));
+}
+"#
+
+/// `Matte`, `Glossy`, `Cloth`, and with `GLASS` or `CONTENTS` the two halves of `Glass`: a glass
+/// mesh holds its drink too, told apart by colour. Glass is near white, the drink is not.
+const SOLID_FS: str = r#"
+in vec3 v_world;
 in vec3 v_normal;
+in vec2 v_uv;
 in vec3 v_color;
-uniform vec3 u_tint;
-uniform vec3 u_light;
+uniform vec3 u_eye;
+uniform float u_clip_y;
+uniform float u_gloss;
+uniform float u_cloth;
 out vec4 o_color;
 void main() {
-    float lit = dot(normalize(v_normal), u_light) * 0.5 + 0.5;
-    o_color = vec4(v_color * u_tint * mix(0.45, 1.05, lit * lit), 1.0);
+#ifdef CLIP
+    if (v_world.y < u_clip_y) discard;
+#endif
+#if defined(GLASS) || defined(CONTENTS)
+    float colorful = max(v_color.r, max(v_color.g, v_color.b)) - min(v_color.r, min(v_color.g, v_color.b));
+#ifdef CONTENTS
+    if (colorful < 0.32) discard;
+#else
+    if (colorful >= 0.32) discard;
+#endif
+#endif
+    vec3 to_eye = u_eye - v_world;
+    vec3 v = normalize(to_eye);
+    vec3 n = normalize(v_normal);
+#ifdef GLASS
+    // The underside lies in the table's own plane and would flicker against it.
+    if (v_world.y < 0.03 && n.y < -0.9) discard;
+    if (!gl_FrontFacing) n = -n;
+    float rim = pow(1.0 - abs(dot(n, v)), 2.2);
+    float shine = smoothstep(0.2, 0.8, pow(max(dot(n, normalize(LIGHT + v)), 0.0), 90.0));
+    vec3 c = mix(v_color * 0.95, room(reflect(-v, n)) + 0.12, 0.35 + 0.5 * rim);
+    float a = mix(0.16, 0.8, rim);
+    o_color = vec4(haze(c, to_eye) * a + vec3(shine * 0.9), a);
+#else
+    vec3 albedo = v_color;
+    if (u_cloth > 0.5) {
+        // Woven threads, gone before they are too fine to draw.
+        vec2 thread = v_world.xz * 7.0;
+        float detail = 1.0 - smoothstep(0.08, 0.28, max(fwidth(thread.x), fwidth(thread.y)));
+        float weave = sin(thread.x * 6.2832) * sin(thread.y * 6.2832);
+        albedo *= 1.0 + 0.022 * weave * detail + 0.02 * (noise(v_world.xz * 0.35) - 0.5);
+    }
+    o_color = vec4(haze(toy_light(albedo, n, v, sunlit(v_world, n), u_gloss), to_eye), 1.0);
+#endif
+}
+"#
+
+/// `Honey`, `Tea` and `BoostArrows`. UV y runs along the flow; tea is a disc around (0.5, 0.5).
+const FLOW_FS: str = r#"
+in vec3 v_world;
+in vec3 v_normal;
+in vec2 v_uv;
+in vec3 v_color;
+uniform vec3 u_eye;
+uniform float u_time;
+uniform int u_material; // core.Material.index
+out vec4 o_color;
+
+float honey_height(vec2 uv) {
+    vec2 p = vec2(uv.x * 3.0, uv.y * 3.0 - u_time * 0.22);
+    p.x += 0.7 * noise(p * 1.4 + 4.0);
+    return cloudy(vec2(p.x * 1.6, p.y * 0.8));
+}
+
+void main() {
+    vec3 to_eye = u_eye - v_world;
+    vec3 v = normalize(to_eye);
+    vec3 n = normalize(v_normal);
+    vec3 albedo = v_color;
+    float gloss = 1.0;
+    float glow = 0.0;
+    if (u_material == 4) {
+        float h = honey_height(v_uv);
+        vec2 slope = vec2(honey_height(v_uv + vec2(0.02, 0.0)) - h, honey_height(v_uv + vec2(0.0, 0.02)) - h);
+        n = normalize(n + vec3(-slope.x, 0.0, -slope.y) * 5.0 * smoothstep(0.7, 0.95, n.y));
+        albedo = mix(v_color * vec3(0.93, 0.72, 0.42), v_color * vec3(1.08, 1.08, 0.9), smoothstep(0.25, 0.75, h));
+        glow = 0.25;
+    } else if (u_material == 5) {
+        vec2 d = (v_uv - 0.5) * 2.0;
+        float r = length(d);
+        float turn = atan(d.y, d.x) - u_time * 0.8 + r * 4.0 + noise(d * 2.5 + u_time * 0.15) * 1.6;
+        float milk = smoothstep(0.35, 1.0, sin(turn * 2.0)) * smoothstep(1.0, 0.45, r) * smoothstep(0.0, 0.15, r);
+        albedo = mix(v_color * mix(1.05, 0.72, r * r), CREAM, milk * 0.7);
+        glow = 0.1;
+    } else {
+        // Chevrons run towards the front of the strip, points first.
+        float phase = v_uv.y * 4.0 + abs(v_uv.x - 0.5) * 2.4 - u_time * 1.8;
+        float wave = abs(fract(phase) - 0.5) * 2.0;
+        float soft = max(fwidth(v_uv.y) * 8.0 + fwidth(v_uv.x) * 5.0, 0.02);
+        float arrow = smoothstep(0.5 - soft, 0.5 + soft, wave);
+        arrow *= smoothstep(0.0, 0.06, v_uv.x) * smoothstep(1.0, 0.94, v_uv.x) * smoothstep(0.5, 0.9, n.y);
+        float lead = 0.6 + 0.4 * v_uv.y;
+        albedo = mix(v_color * vec3(1.0, 0.82, 0.78), vec3(1.0, 0.98, 0.86), arrow * lead);
+        gloss = 0.4;
+        glow = 0.55 * arrow * lead;
+    }
+    vec3 c = toy_light(albedo, n, v, sunlit(v_world, normalize(v_normal)), gloss);
+    o_color = vec4(haze(mix(c, max(c, albedo), glow), to_eye), 1.0);
+}
+"#
+
+/// `Mirror` and `Milk`. With `REFLECT` they show the mirrored scene, else the room and a fixed sheen.
+const POOL_FS: str = r#"
+in vec3 v_world;
+in vec3 v_normal;
+in vec3 v_color;
+flat in vec2 v_center;
+uniform vec3 u_eye;
+uniform float u_time;
+uniform mat4 u_view;
+uniform int u_material; // core.Material.index
+#ifdef REFLECT
+uniform sampler2D u_reflection;
+uniform vec2 u_viewport;
+#endif
+out vec4 o_color;
+
+float surface(vec2 p) {
+    float r = length(p - v_center);
+    return 0.055 * sin(r * 4.0 - u_time * 2.4) * exp(-r * 0.35)
+        + 0.10 * noise(p * 1.1 + vec2(u_time * 0.22, u_time * 0.13))
+        + 0.06 * noise(p * 2.3 - vec2(u_time * 0.17, u_time * 0.25));
+}
+
+void main() {
+    vec3 to_eye = u_eye - v_world;
+    vec3 v = normalize(to_eye);
+    vec3 n = normalize(v_normal);
+    bool milk = u_material == 8;
+    float level = smoothstep(0.85, 0.98, n.y);
+
+    vec2 p = v_world.xz;
+    float h = surface(p);
+    vec2 slope = vec2(surface(p + vec2(0.05, 0.0)) - h, surface(p + vec2(0.0, 0.05)) - h) / 0.05;
+    slope *= level * (milk ? 1.0 : 0.12);
+    n = normalize(n + vec3(-slope.x, 0.0, -slope.y) * 0.45);
+    float away = 1.0 - max(dot(n, v), 0.0);
+
+#ifdef REFLECT
+    // The slope pushes the picture about, less so far away.
+    vec2 push = (mat3(u_view) * vec3(slope.x, 0.0, slope.y)).xy * 0.55 / (4.0 + length(to_eye));
+    vec2 at = gl_FragCoord.xy / u_viewport + push;
+    vec2 blur = (milk ? 1.6 : 0.6) / vec2(textureSize(u_reflection, 0));
+    vec3 seen = texture(u_reflection, at).rgb * 0.36;
+    seen += texture(u_reflection, at + blur * vec2(1.0, 1.0)).rgb * 0.16;
+    seen += texture(u_reflection, at + blur * vec2(-1.0, 1.0)).rgb * 0.16;
+    seen += texture(u_reflection, at + blur * vec2(1.0, -1.0)).rgb * 0.16;
+    seen += texture(u_reflection, at + blur * vec2(-1.0, -1.0)).rgb * 0.16;
+#else
+    float across = dot(p - v_center, vec2(0.8, 0.6));
+    vec3 seen = room(reflect(-v, n)) + 0.22 * smoothstep(0.6, 1.0, sin(across * 1.3 + 0.8));
+#endif
+
+    // Milk clouds what it reflects.
+    if (milk) seen = mix(seen, vec3(1.0, 0.99, 0.97), 0.35);
+
+    // Fresnel: more mirror at a flat angle.
+    float share = milk ? 0.10 + 0.80 * away * away : 0.58 + 0.38 * away * away;
+    vec3 c = toy_light(milk ? v_color : v_color * 0.8, n, v, sunlit(v_world, normalize(v_normal)), milk ? 0.8 : 0.5);
+    o_color = vec4(haze(mix(c, seen, share * level), to_eye), 1.0);
+}
+"#
+
+/// One triangle that covers the screen at the far plane.
+const SCREEN_VS: str = r#"
+uniform mat4 u_view;
+uniform mat4 u_proj;
+out vec3 v_dir;
+out vec2 v_at;
+void main() {
+    v_at = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2) * 2.0 - 1.0;
+    // The view matrix only turns or mirrors directions, so its transpose undoes it.
+    v_dir = transpose(mat3(u_view)) * vec3(v_at.x / u_proj[0][0], v_at.y / u_proj[1][1], -1.0);
+    gl_Position = vec4(v_at, 1.0, 1.0);
+}
+"#
+
+const ROOM_FS: str = r#"
+in vec3 v_dir;
+out vec4 o_color;
+void main() { o_color = vec4(room(normalize(v_dir)), 1.0); }
+"#
+
+const VIGNETTE_FS: str = r#"
+in vec2 v_at;
+out vec4 o_color;
+void main() {
+    float a = 0.30 * smoothstep(0.75, 1.5, length(v_at));
+    o_color = vec4(vec3(0.42, 0.28, 0.36) * a, a);
+}
+"#
+
+/// One quad per blob, just above the track. Attributes are what `push_blob` writes.
+const BLOB_VS: str = r#"
+layout(location = 0) in vec4 a_center_along;
+layout(location = 1) in vec3 a_half_strength;
+uniform mat4 u_view_proj;
+out vec2 v_corner;
+out float v_strength;
+void main() {
+    v_corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+    v_strength = a_half_strength.z;
+    vec2 along = a_center_along.zw;
+    vec2 across = vec2(along.y, -along.x);
+    vec2 p = a_center_along.xy + (across * v_corner.x * a_half_strength.x + along * v_corner.y * a_half_strength.y) * 1.45;
+    gl_Position = u_view_proj * vec4(p.x, 0.11, p.y, 1.0);
+}
+"#
+
+const BLOB_FS: str = r#"
+in vec2 v_corner;
+in float v_strength;
+out vec4 o_color;
+void main() {
+    float a = v_strength * (1.0 - smoothstep(0.35, 1.0, length(v_corner)));
+    o_color = vec4(vec3(0.34, 0.26, 0.40) * a, a);
 }
 "#
 
 /// One quad per particle, turned to the camera. Attributes are the `core.PARTICLE_FLOATS` layout.
-const PARTICLE_VS: str = r#"#version 300 es
+const PARTICLE_VS: str = r#"
 layout(location = 0) in vec4 a_pos_size;
 layout(location = 1) in vec4 a_color;
 layout(location = 2) in float a_kind;
@@ -40,25 +365,72 @@ uniform mat4 u_view;
 uniform mat4 u_proj;
 out vec2 v_corner;
 out vec4 v_color;
-flat out float v_kind;
+out float v_height;
+flat out vec3 v_pos;
+flat out int v_kind;
 void main() {
-    v_kind = a_kind;
+    v_kind = int(a_kind + 0.5);
     v_corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
     v_color = a_color;
+    v_pos = a_pos_size.xyz;
+    vec2 offset = v_corner * a_pos_size.w * 0.5;
+    v_height = a_pos_size.y + dot(vec2(u_view[1][0], u_view[1][1]), offset);
     vec4 center = u_view * vec4(a_pos_size.xyz, 1.0);
-    center.xy += v_corner * a_pos_size.w * 0.5;
+    center.xy += offset;
     gl_Position = u_proj * center;
 }
 "#
 
-const PARTICLE_FS: str = r#"#version 300 es
-precision highp float;
+const PARTICLE_FS: str = r#"
 in vec2 v_corner;
 in vec4 v_color;
-flat in float v_kind; // core.ParticleKind.index; the grey-box draws every kind alike
+in float v_height;
+flat in vec3 v_pos;
+flat in int v_kind; // core.ParticleKind.index
+uniform float u_time;
 out vec4 o_color;
+
 void main() {
-    float soft = 1.0 - smoothstep(0.4, 1.0, length(v_corner));
-    o_color = vec4(v_color.rgb, v_color.a * soft);
+    float r = length(v_corner);
+    vec3 c = v_color.rgb;
+    float a = v_color.a;
+    float light = 1.0; // the share of alpha that hides what is behind; 0 only adds light
+
+    if (v_kind == 0) {
+        // Crumb: a chunk that tumbles as it moves and lies still when it rests.
+        float turn = v_pos.x * 3.0 + v_pos.y * 4.0 + v_pos.z * 2.0;
+        vec2 p = mat2(cos(turn), sin(turn), -sin(turn), cos(turn)) * v_corner;
+        float d = pow(pow(abs(p.x), 4.0) + pow(abs(p.y * 1.25), 4.0), 0.25);
+        a *= 1.0 - smoothstep(0.66, 0.76, d);
+        c *= 0.88 + 0.22 * v_corner.y + 0.12 * step(0.1, p.x * p.y);
+    } else if (v_kind == 1) {
+        // Sugar: bright grains in a thin haze.
+        vec2 cell = floor(v_corner * 5.0);
+        float grain = step(0.62, hash(cell + 11.0)) * (1.0 - smoothstep(0.25, 0.5, length(fract(v_corner * 5.0) - 0.5)));
+        a *= (grain + 0.22) * (1.0 - smoothstep(0.45, 1.0, r));
+    } else if (v_kind == 3) {
+        // Steam: wisps that drift up through the sprite.
+        vec2 p = v_corner * vec2(1.5, 0.9) + v_pos.xz * 0.5;
+        p.x += 0.5 * noise(vec2(p.y * 1.5 - u_time * 0.7, 2.0));
+        float wisp = cloudy(p + vec2(0.0, -u_time * 0.8));
+        a *= (1.0 - smoothstep(0.15, 1.0, r)) * smoothstep(0.22, 0.7, wisp);
+    } else if (v_kind == 4) {
+        // Sparkle: a twinkling four-pointed star.
+        vec2 p = abs(v_corner);
+        float star = max(0.0, 1.0 - p.x * p.y * 45.0) * pow(max(1.0 - r, 0.0), 1.6);
+        float twinkle = 0.7 + 0.3 * sin(u_time * 17.0 + v_pos.x * 9.0 + v_pos.z * 5.0);
+        a *= (star + 0.9 * exp(-r * r * 22.0)) * twinkle;
+        light = 0.35;
+    } else {
+        // Skid puff, or the plumper poof: a little cloud lit from above.
+        float lumpy = r + 0.35 * (noise(v_corner * 2.2 + v_pos.xz) - 0.5);
+        a *= 1.0 - (v_kind == 5 ? smoothstep(0.5, 0.85, lumpy) : smoothstep(0.2, 0.95, lumpy));
+        c *= mix(vec3(0.84, 0.80, 0.90), vec3(1.04), smoothstep(-0.7, 0.5, v_corner.y));
+    }
+    a *= 1.0 - smoothstep(0.9, 1.0, r) * float(v_kind != 0);
+    // Melt into the table instead of being cut off by it.
+    if (v_kind != 0 && v_pos.y > -0.3) a *= smoothstep(0.0, 0.35, v_height);
+    a = clamp(a, 0.0, 1.0);
+    o_color = vec4(c * a, a * light);
 }
 "#

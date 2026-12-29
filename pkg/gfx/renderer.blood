@@ -1,5 +1,6 @@
-/// The renderer. Grey-box: one lit pass, then particles; materials, the mirrored camera and the
-/// quality level are ignored.
+/// The renderer. A frame runs these passes: shadow map, the scene mirrored into a texture, solid
+/// things and drinks, flowing surfaces, the room behind them, reflecting pools, blob shadows, glass,
+/// particles, vignette. `Quality.Low` leaves out the first two.
 namespace gfx
 
 /// What one frame shows. `items` holds everything either camera can see. `particles` holds
@@ -13,61 +14,105 @@ pub struct Frame {
     pub mirror_y: f32
 }
 
+/// Texture units. Every program with these samplers is told once, in `scene_program`.
+const SHADOW_UNIT: i32 = 0
+const REFLECTION_UNIT: i32 = 1
+
+const BLOB_FLOATS: u32 = 7
+
+/// How dark blobs are: the only shadow at low quality, a touch of contact shadow at high.
+const BLOB_ALONE: f32 = 0.62
+const BLOB_CONTACT: f32 = 0.34
+
 pub struct Renderer {
-    priv quality: core.Quality
     priv width: u32
     priv height: u32
     priv meshes: Vec<GpuMesh>
-    priv mesh_program: u32
-    priv u_view_proj: u32
-    priv u_model: u32
-    priv u_tint: u32
-    priv u_light: u32
-    priv particle_program: u32
-    priv u_view: u32
-    priv u_proj: u32
-    priv particle_array: u32
-    priv particle_buffer: u32
+
+    priv solid: SceneProgram
+    priv flow: SceneProgram
+    priv pool: SceneProgram
+    priv glass: SceneProgram
+    priv contents: SceneProgram
+    priv room: SceneProgram
+    priv blob: SceneProgram
+    priv particle: SceneProgram
+    priv vignette: SceneProgram
+
+    priv blobs: InstanceBuffer
+    priv particles: InstanceBuffer
+
+    /// Reused every frame.
+    priv blob_floats: Vec<f32>
+
+    /// Only at high quality.
+    priv high: Option<HighQuality>
+}
+
+@derive(Copy)
+priv struct HighQuality {
+    shadow_program: SceneProgram
+    shadow_framebuffer: u32
+    shadow_map: u32
+    mirrored_solid: SceneProgram
+    mirrored_glass: SceneProgram
+    mirrored_contents: SceneProgram
+    mirror: Target
 }
 
 pub fn Renderer.new(quality: core.Quality) -> Renderer needs { host.Gl } {
-    let mesh_program = link(MESH_VS, MESH_FS)
-    let particle_program = link(PARTICLE_VS, PARTICLE_FS)
-    let particle_array = host.Gl.create_vertex_array()
-    let particle_buffer = host.Gl.create_buffer()
-    host.Gl.bind_vertex_array(particle_array)
-    host.Gl.bind_buffer(host.gl.ARRAY_BUFFER, particle_buffer)
-    let stride = core.PARTICLE_FLOATS.to_u32()
-    attribute(0, 4, stride, 0)
-    attribute(1, 4, stride, 4)
-    attribute(2, 1, stride, 8)
-    for i in 0..3u32 { host.Gl.vertex_attrib_divisor(i, 1) }
-    host.Gl.bind_vertex_array(0)
+    let high = quality == .High
+    let shadows = if high { SHADOWS } else { "" }
+    let reflect = if high { "${SHADOWS}${REFLECT}" } else { "" }
     Renderer {
-        quality
         width: 1
         height: 1
         meshes: []
-        mesh_program
-        u_view_proj: uniform(mesh_program, "u_view_proj")
-        u_model: uniform(mesh_program, "u_model")
-        u_tint: uniform(mesh_program, "u_tint")
-        u_light: uniform(mesh_program, "u_light")
-        particle_program
-        u_view: uniform(particle_program, "u_view")
-        u_proj: uniform(particle_program, "u_proj")
-        particle_array
-        particle_buffer
+        solid: scene_program(MESH_VS, fragment(shadows, SOLID_FS))
+        flow: scene_program(MESH_VS, fragment(shadows, FLOW_FS))
+        pool: scene_program(MESH_VS, fragment(reflect, POOL_FS))
+        glass: scene_program(MESH_VS, fragment(GLASS, SOLID_FS))
+        contents: scene_program(MESH_VS, fragment("${shadows}${CONTENTS}", SOLID_FS))
+        room: scene_program(SCREEN_VS, fragment("", ROOM_FS))
+        blob: scene_program(BLOB_VS, fragment("", BLOB_FS))
+        particle: scene_program(PARTICLE_VS, fragment("", PARTICLE_FS))
+        vignette: scene_program(SCREEN_VS, fragment("", VIGNETTE_FS))
+        blobs: instance_buffer([4, 3])
+        particles: instance_buffer([4, 4, 1])
+        blob_floats: []
+        high: if high { Option.Some(new_high()) } else { .None }
+    }
+}
+
+priv fn new_high() -> HighQuality needs { host.Gl } {
+    let shadow_map = depth_map(SHADOW_SIZE)
+    HighQuality {
+        shadow_program: scene_program(DEPTH_VS, fragment("", DEPTH_FS))
+        shadow_framebuffer: depth_framebuffer(shadow_map)
+        shadow_map
+        mirrored_solid: scene_program(MESH_VS, fragment("${SHADOWS}${CLIP}", SOLID_FS))
+        mirrored_glass: scene_program(MESH_VS, fragment("${CLIP}${GLASS}", SOLID_FS))
+        mirrored_contents: scene_program(MESH_VS, fragment("${SHADOWS}${CLIP}${CONTENTS}", SOLID_FS))
+        mirror: new_target(1, 1)
     }
 }
 
 /// Deletes every WebGL object the renderer made.
 pub fn Renderer.destroy(move r: Renderer) needs { host.Gl } {
     for m in r.meshes { delete_mesh(m) }
-    host.Gl.delete_program(r.mesh_program)
-    host.Gl.delete_program(r.particle_program)
-    host.Gl.delete_vertex_array(r.particle_array)
-    host.Gl.delete_buffer(r.particle_buffer)
+    for p in [r.solid, r.flow, r.pool, r.glass, r.contents, r.room, r.blob, r.particle, r.vignette] {
+        host.Gl.delete_program(p.program)
+    }
+    for b in [r.blobs, r.particles] {
+        host.Gl.delete_vertex_array(b.array)
+        host.Gl.delete_buffer(b.buffer)
+    }
+    if r.high is .Some(h) {
+        for p in [h.shadow_program, h.mirrored_solid, h.mirrored_glass, h.mirrored_contents] { host.Gl.delete_program(p.program) }
+        host.Gl.delete_framebuffer(h.shadow_framebuffer)
+        host.Gl.delete_texture(h.shadow_map)
+        delete_target(h.mirror)
+    }
 }
 
 /// Puts a mesh in `slot`, replacing what was there.
@@ -78,49 +123,185 @@ pub fn Renderer.upload(mut r: Renderer, slot: u32, m: core.MeshData) needs { hos
     r.meshes[i] = upload_mesh(m)
 }
 
-/// Sizes are drawing-buffer pixels, at least 1.
+/// Sizes are drawing-buffer pixels, at least 1. The mirrored scene is half as large.
 pub fn Renderer.resize(mut r: Renderer, w: u32, h: u32) needs { host.Gl } {
     r.width = std.num.max(w, 1)
     r.height = std.num.max(h, 1)
     host.Gl.viewport(0, 0, r.width, r.height)
+    if r.high is .Some(old) {
+        let high = old
+        high.mirror = resized_target(high.mirror, std.num.max(r.width / 2, 1), std.num.max(r.height / 2, 1))
+        r.high = .Some(high)
+    }
 }
 
 pub fn Renderer.render(mut r: Renderer, f: Frame) needs { host.Gl } {
-    host.Gl.viewport(0, 0, r.width, r.height)
-    host.Gl.clear_color(core.SKY.x, core.SKY.y, core.SKY.z, 1.0)
     host.Gl.depth_mask(1)
-    host.Gl.clear(host.gl.COLOR_BUFFER_BIT | host.gl.DEPTH_BUFFER_BIT)
     host.Gl.enable(host.gl.DEPTH_TEST)
-    host.Gl.enable(host.gl.CULL_FACE)
+    host.Gl.depth_func(host.gl.LEQUAL)
     host.Gl.disable(host.gl.BLEND)
+    host.Gl.blend_func(host.gl.ONE, host.gl.ONE_MINUS_SRC_ALPHA)
+    fill_instances(r.particles, f.particles)
 
-    host.Gl.use_program(r.mesh_program)
-    set_matrix(r.u_view_proj, f.camera.view_proj)
-    let light = math.Vec3.new(0.4, 0.8, -0.45).normalize_or_zero()
-    host.Gl.uniform3f(r.u_light, light.x, light.y, light.z)
+    let shadow = shadow_view(f.camera.eye, f.camera.target)
+    if r.high is .Some(h) {
+        draw_shadows(r, h, f, shadow)
+        host.Gl.active_texture(host.gl.TEXTURE0 + SHADOW_UNIT.to_u32())
+        host.Gl.bind_texture(host.gl.TEXTURE_2D, h.shadow_map)
+        if has_pool(f.items) { draw_mirrored(r, h, f, shadow) }
+        host.Gl.active_texture(host.gl.TEXTURE0 + REFLECTION_UNIT.to_u32())
+        host.Gl.bind_texture(host.gl.TEXTURE_2D, h.mirror.texture)
+    }
+
+    host.Gl.bind_framebuffer(host.gl.FRAMEBUFFER, 0)
+    host.Gl.viewport(0, 0, r.width, r.height)
+    clear()
+    host.Gl.enable(host.gl.CULL_FACE)
+    host.Gl.cull_face(host.gl.BACK)
+    draw_pass(r, r.solid, .Solid, f, f.camera, shadow)
+    draw_pass(r, r.contents, .Glass, f, f.camera, shadow)
+    draw_pass(r, r.flow, .Flow, f, f.camera, shadow)
+    draw_room(r, f, f.camera)
+    draw_pass(r, r.pool, .Pool, f, f.camera, shadow)
+
+    host.Gl.enable(host.gl.BLEND)
+    host.Gl.depth_mask(0)
+    draw_blobs(mut r, f)
+    draw_glass(r, r.glass, f, f.camera, shadow)
+    draw_particles(r, f, f.camera)
+
+    host.Gl.disable(host.gl.DEPTH_TEST)
+    use(r.vignette, f, f.camera, shadow)
+    host.Gl.draw_arrays(host.gl.TRIANGLES, 0, 3)
+    host.Gl.depth_mask(1)
+}
+
+priv fn clear() needs { host.Gl } {
+    host.Gl.clear_color(core.CREAM.x, core.CREAM.y, core.CREAM.z, 1.0)
+    host.Gl.clear(host.gl.COLOR_BUFFER_BIT | host.gl.DEPTH_BUFFER_BIT)
+}
+
+priv fn has_pool(items: [core.DrawItem]) -> bool {
+    for item in items { if pass_of(item.material) == .Pool { return true } }
+    false
+}
+
+priv fn draw_shadows(r: Renderer, h: HighQuality, f: Frame, shadow: math.Mat4) needs { host.Gl } {
+    host.Gl.bind_framebuffer(host.gl.FRAMEBUFFER, h.shadow_framebuffer)
+    host.Gl.viewport(0, 0, SHADOW_SIZE, SHADOW_SIZE)
+    host.Gl.clear(host.gl.DEPTH_BUFFER_BIT)
+    // Both sides, so that thin and open shapes such as bowls cast whole shadows.
+    host.Gl.disable(host.gl.CULL_FACE)
+    host.Gl.enable(host.gl.POLYGON_OFFSET_FILL)
+    host.Gl.polygon_offset(2.0, 4.0)
+    host.Gl.use_program(h.shadow_program.program)
+    set_matrix(h.shadow_program.view_proj, shadow)
+    for item in f.items { if casts_shadow(item.material) { draw_item(r, h.shadow_program, item) } }
+    host.Gl.disable(host.gl.POLYGON_OFFSET_FILL)
+}
+
+/// The scene upside down below the pools' surface, for the pools to show. What would lie on
+/// the table is left out: the clip plane would remove it.
+priv fn draw_mirrored(r: Renderer, h: HighQuality, f: Frame, shadow: math.Mat4) needs { host.Gl } {
+    host.Gl.bind_framebuffer(host.gl.FRAMEBUFFER, h.mirror.framebuffer)
+    host.Gl.viewport(0, 0, h.mirror.width, h.mirror.height)
+    clear()
+    host.Gl.enable(host.gl.CULL_FACE)
+    host.Gl.cull_face(host.gl.BACK)
+    host.Gl.front_face(host.gl.CW)
+    use(h.mirrored_solid, f, f.mirror_camera, shadow)
+    for item in f.items { if casts_shadow(item.material) { draw_item(r, h.mirrored_solid, item) } }
+    draw_pass(r, h.mirrored_contents, .Glass, f, f.mirror_camera, shadow)
+    host.Gl.front_face(host.gl.CCW)
+    draw_room(r, f, f.mirror_camera)
+
+    host.Gl.enable(host.gl.BLEND)
+    host.Gl.depth_mask(0)
+    host.Gl.front_face(host.gl.CW)
+    draw_glass(r, h.mirrored_glass, f, f.mirror_camera, shadow)
+    host.Gl.front_face(host.gl.CCW)
+    draw_particles(r, f, f.mirror_camera)
+    host.Gl.disable(host.gl.BLEND)
+    host.Gl.depth_mask(1)
+}
+
+/// Makes `p` current and sets what stays the same for the whole pass.
+priv fn use(p: SceneProgram, f: Frame, cam: core.CameraState, shadow: math.Mat4) needs { host.Gl } {
+    host.Gl.use_program(p.program)
+    set_matrix(p.view_proj, cam.view_proj)
+    set_matrix(p.view, cam.view)
+    set_matrix(p.proj, cam.proj)
+    set_matrix(p.shadow, shadow)
+    host.Gl.uniform3f(p.eye, cam.eye.x, cam.eye.y, cam.eye.z)
+    host.Gl.uniform1f(p.time, f.time)
+    host.Gl.uniform1f(p.clip_y, f.mirror_y)
+}
+
+priv fn draw_pass(r: Renderer, p: SceneProgram, pass: Pass, f: Frame, cam: core.CameraState, shadow: math.Mat4) needs { host.Gl } {
+    use(p, f, cam, shadow)
+    host.Gl.uniform2f(p.viewport, r.width.to_f32(), r.height.to_f32())
+    for item in f.items { if pass_of(item.material) == pass { draw_item(r, p, item) } }
+}
+
+priv fn draw_item(r: Renderer, p: SceneProgram, item: core.DrawItem) needs { host.Gl } {
+    let slot = item.mesh.to_u64()
+    if slot >= r.meshes.len() || r.meshes[slot].count == 0 { return }
+    set_matrix(p.model, item.model)
+    host.Gl.uniform3f(p.tint, item.tint.x, item.tint.y, item.tint.z)
+    host.Gl.uniform1i(p.material, item.material.index().to_i32())
+    host.Gl.uniform1f(p.gloss, if item.material is .Glossy | .Glass { 1.0 } else { 0.0 })
+    host.Gl.uniform1f(p.cloth, if item.material == .Cloth { 1.0 } else { 0.0 })
+    host.Gl.bind_vertex_array(r.meshes[slot].array)
+    host.Gl.draw_elements(host.gl.TRIANGLES, r.meshes[slot].count, host.gl.UNSIGNED_INT, 0)
+}
+
+priv fn draw_room(r: Renderer, f: Frame, cam: core.CameraState) needs { host.Gl } {
+    use(r.room, f, cam, math.Mat4.IDENTITY)
+    host.Gl.draw_arrays(host.gl.TRIANGLES, 0, 3)
+}
+
+/// Far glasses first, and each one's back before its front.
+priv fn draw_glass(r: Renderer, p: SceneProgram, f: Frame, cam: core.CameraState, shadow: math.Mat4) needs { host.Gl } {
+    let order = glass_order(f.items, cam.eye)
+    if order.is_empty() { return }
+    use(p, f, cam, shadow)
+    for i in order {
+        host.Gl.cull_face(host.gl.FRONT)
+        draw_item(r, p, f.items[i])
+        host.Gl.cull_face(host.gl.BACK)
+        draw_item(r, p, f.items[i])
+    }
+}
+
+priv fn draw_blobs(mut r: Renderer, f: Frame) needs { host.Gl } {
+    let alone = r.high is .None
+    r.blob_floats.clear()
     for item in f.items {
-        let m = r.meshes.get_cloned(item.mesh.to_u64()) ?? GpuMesh {}
-        if m.count > 0 {
-            set_matrix(r.u_model, item.model)
-            host.Gl.uniform3f(r.u_tint, item.tint.x, item.tint.y, item.tint.z)
-            host.Gl.bind_vertex_array(m.array)
-            host.Gl.draw_elements(host.gl.TRIANGLES, m.count, host.gl.UNSIGNED_INT, 0)
+        let slot = item.mesh.to_u64()
+        if slot < r.meshes.len() && r.meshes[slot].count > 0 {
+            if blob_under(item, r.meshes[slot].bounds) is .Some(b) {
+                let dark = if alone || item.material == .Glass { BLOB_ALONE } else { BLOB_CONTACT }
+                push_blob(mut r.blob_floats, b, dark)
+            }
         }
     }
+    use(r.blob, f, f.camera, math.Mat4.IDENTITY)
+    fill_instances(r.blobs, r.blob_floats.view_of())
+    draw_instances(r.blobs, (r.blob_floats.len() / BLOB_FLOATS.to_u64()).to_u32())
+}
 
-    let count = f.particles.len() / core.PARTICLE_FLOATS
-    if count > 0 {
-        host.Gl.enable(host.gl.BLEND)
-        host.Gl.blend_func(host.gl.SRC_ALPHA, host.gl.ONE_MINUS_SRC_ALPHA)
-        host.Gl.depth_mask(0)
-        host.Gl.use_program(r.particle_program)
-        set_matrix(r.u_view, f.camera.view)
-        set_matrix(r.u_proj, f.camera.proj)
-        host.Gl.bind_vertex_array(r.particle_array)
-        host.Gl.bind_buffer(host.gl.ARRAY_BUFFER, r.particle_buffer)
-        host.Gl.buffer_data_f32(host.gl.ARRAY_BUFFER, f.particles, host.gl.DYNAMIC_DRAW)
-        host.Gl.draw_arrays_instanced(host.gl.TRIANGLE_STRIP, 0, 4, count.to_u32())
-        host.Gl.depth_mask(1)
-    }
-    host.Gl.bind_vertex_array(0)
+priv fn push_blob(mut out: Vec<f32>, b: Blob, dark: f32) {
+    out.push(b.center.x)
+    out.push(b.center.y)
+    out.push(b.along.x)
+    out.push(b.along.y)
+    out.push(b.half.x)
+    out.push(b.half.y)
+    out.push(b.strength * dark)
+}
+
+/// The mirrored camera turns the quads round, so nothing is culled.
+priv fn draw_particles(r: Renderer, f: Frame, cam: core.CameraState) needs { host.Gl } {
+    use(r.particle, f, cam, math.Mat4.IDENTITY)
+    draw_instances(r.particles, (f.particles.len() / core.PARTICLE_FLOATS).to_u32())
 }

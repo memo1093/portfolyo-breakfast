@@ -1,0 +1,128 @@
+namespace gfx
+
+/// A mesh of two vertices, which is enough to have bounds.
+fn spanning(lo: math.Vec3, hi: math.Vec3) -> core.MeshData {
+    let verts: Vec<f32> = []
+    for p in [lo, hi] {
+        for x in [p.x, p.y, p.z, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0] { verts.push(x) }
+    }
+    core.MeshData { verts, indices: [] }
+}
+
+fn item(material: core.Material, model: math.Mat4) -> core.DrawItem {
+    core.DrawItem { mesh: 0, material, model, tint: core.WHITE }
+}
+
+/// Texture coordinates and depth of `p` in the shadow map, 0 to 1 inside it.
+fn on_map(view: math.Mat4, p: math.Vec3) -> math.Vec3 {
+    view.transform_point3(p).scale(0.5).add(math.Vec3.splat(0.5))
+}
+
+test "the shadow map covers what lies ahead of the camera" {
+    let eye = math.Vec3.new(10.0, 6.5, -20.0)
+    let target = math.Vec3.new(10.0, 1.0, -6.0)
+    let view = shadow_view(eye, target)
+    for p in [math.Vec3.new(10.0, 0.0, -9.0), math.Vec3.new(-8.0, 0.0, 8.0), math.Vec3.new(28.0, 3.0, 8.0), math.Vec3.new(10.0, 3.6, 30.0)] {
+        let at = on_map(view, p)
+        for x in [at.x, at.y, at.z] { assert x > 0.02 && x < 0.98 }
+    }
+}
+
+test "nearer the light is a smaller shadow depth" {
+    let view = shadow_view(math.Vec3.new(0.0, 6.0, -10.0), math.Vec3.ZERO)
+    let low = math.Vec3.new(0.0, 0.0, 5.0)
+    assert on_map(view, low.add(light_dir().scale(3.0))).z < on_map(view, low).z
+}
+
+test "shadows move by whole texels as the camera moves, so their edges don't crawl" {
+    let p = math.Vec3.new(3.0, 1.0, 4.0)
+    let first = on_map(shadow_view(math.Vec3.new(0.0, 6.0, -10.0), math.Vec3.ZERO), p)
+    for i in 1..20u32 {
+        let d = i.to_f32() * 0.137
+        let eye = math.Vec3.new(d, 6.0, -10.0 + d * 0.6)
+        let at = on_map(shadow_view(eye, math.Vec3.new(d * 0.4, 0.0, d)), p)
+        for move_by in [(at.x - first.x) * SHADOW_SIZE.to_f32(), (at.y - first.y) * SHADOW_SIZE.to_f32()] {
+            assert (move_by - std.f32.round(move_by)).abs() < 0.02
+        }
+    }
+}
+
+test "a camera looking straight down still has a finite shadow view" {
+    assert shadow_view(math.Vec3.new(0.0, 9.0, 0.0), math.Vec3.ZERO).is_finite()
+}
+
+test "bounds hold every vertex" {
+    let b = bounds_of(spanning(math.Vec3.new(-1.0, 0.0, -2.0), math.Vec3.new(3.0, 5.0, 2.0)))
+    assert b.lo.distance(math.Vec3.new(-1.0, 0.0, -2.0)) < 0.001
+    assert b.hi.distance(math.Vec3.new(3.0, 5.0, 2.0)) < 0.001
+}
+
+test "bounds of an empty mesh are a point" {
+    let b = bounds_of(core.MeshData { verts: [], indices: [] })
+    assert b.lo.distance(b.hi) == 0.0
+}
+
+const FORK: Bounds = Bounds { lo: math.Vec3 { x: -0.5, y: 0.0, z: -4.0 }, hi: math.Vec3 { x: 0.5, y: 0.4, z: 4.0 } }
+
+test "a blob lies under its object and turns with it" {
+    let model = math.Mat4.from_translation(math.Vec3.new(5.0, 0.0, 7.0)).mul(math.Mat4.from_rotation_y(0.6))
+    let .Some(b) = blob_under(item(.Glossy, model), FORK) else { assert false; return }
+    assert b.center.distance(math.Vec2.new(5.0, 7.0)) < 0.001
+    assert b.along.distance(core.ground(core.forward(0.6))) < 0.001
+    assert b.half.y > b.half.x * 3.0
+    assert b.half.y > 4.0
+}
+
+test "an object rolled onto its side keeps a blob as large as it is" {
+    let ball = Bounds { lo: math.Vec3.new(-0.9, 0.0, -0.9), hi: math.Vec3.new(0.9, 1.8, 0.9) }
+    for angle in [0.0f32, 1.2, 1.5707964, 3.1] {
+        // Rolled about its centre, as `app` does.
+        let up = math.Vec3.new(0.0, 0.9, 0.0)
+        let model = math.Mat4.from_translation(up).mul(math.Mat4.from_rotation_x(angle)).mul(math.Mat4.from_translation(up.neg()))
+        let .Some(b) = blob_under(item(.Glossy, model), ball) else { assert false; return }
+        assert b.half.x > 0.85 && b.half.y > 0.85
+        assert b.half.x < 2.0 && b.half.y < 2.0
+    }
+}
+
+test "a blob fades as its object leaves the ground" {
+    let at = strength_at(0.0)
+    assert strength_at(1.0) < at
+    assert strength_at(1.0) > 0.0
+    assert strength_at(20.0) == 0.0
+}
+
+fn strength_at(height: f32) -> f32 {
+    let lifted = math.Mat4.from_translation(math.Vec3.new(0.0, height, 0.0))
+    if blob_under(item(.Matte, lifted), FORK) is .Some(b) { b.strength } else { 0.0 }
+}
+
+test "flat things, the tablecloth and things below the table have no blob" {
+    let flat = Bounds { lo: math.Vec3.new(-2.0, 0.0, -2.0), hi: math.Vec3.new(2.0, 0.1, 2.0) }
+    assert blob_under(item(.Matte, math.Mat4.IDENTITY), flat) is .None
+    assert blob_under(item(.Cloth, math.Mat4.IDENTITY), FORK) is .None
+    assert blob_under(item(.Glossy, math.Mat4.from_translation(math.Vec3.new(0.0, -6.0, 0.0))), FORK) is .None
+}
+
+test "every material is drawn in exactly one pass" {
+    for m in core.MATERIALS {
+        let passes: u32 = 0
+        for p in [Pass.Solid, .Flow, .Pool, .Glass] { if pass_of(m) == p { passes += 1 } }
+        assert passes == 1
+    }
+    assert pass_of(.Mirror) == .Pool && pass_of(.Milk) == .Pool
+    assert pass_of(.Glass) == .Glass
+}
+
+test "only solid things other than the tablecloth cast shadows" {
+    for m in core.MATERIALS { assert casts_shadow(m) == (m == .Matte || m == .Glossy) }
+}
+
+fn glass_at(z: f32) -> core.DrawItem { item(.Glass, math.Mat4.from_translation(math.Vec3.new(0.0, 0.0, z))) }
+
+test "far glasses are drawn before near ones" {
+    let items = [glass_at(5.0), glass_at(50.0), item(.Matte, math.Mat4.IDENTITY), glass_at(20.0)]
+    let order = glass_order(items, math.Vec3.ZERO)
+    assert order.len() == 3
+    assert order[0] == 1 && order[1] == 3 && order[2] == 0
+}

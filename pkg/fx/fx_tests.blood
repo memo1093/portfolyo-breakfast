@@ -1,28 +1,232 @@
 namespace fx
 
-test "the pool stays within capacity, writes whole particles and empties" {
-    let p = Particles.new(10)
-    let puff = core.EmitRequest { kind: .SkidPuff, pos: math.Vec3.ZERO, vel: math.Vec3.Y, count: 7 }
-    p.step([puff, puff], 0.01)
+fn ask(kind: core.ParticleKind, x: f32, count: u32) -> core.EmitRequest {
+    core.EmitRequest { kind, pos: math.Vec3.new(x, 1.0, 0.0), vel: math.Vec3.ZERO, count }
+}
+
+fn written(p: Particles) -> Vec<f32> {
     let out: Vec<f32> = []
     p.write(mut out)
+    out
+}
+
+/// How many written particles lie within 10 units of x = `x`.
+fn near(out: Vec<f32>, x: f32) -> u64 {
+    let n: u64 = 0
+    for i in 0..out.len() / core.PARTICLE_FLOATS {
+        if (out[i * core.PARTICLE_FLOATS] - x).abs() < 10.0 { n += 1 }
+    }
+    n
+}
+
+/// The mean height of the written particles.
+fn mean_height(out: Vec<f32>) -> f32 {
+    let sum: f32 = 0.0
+    let n = out.len() / core.PARTICLE_FLOATS
+    for i in 0..n { sum += out[i * core.PARTICLE_FLOATS + 1] }
+    sum / n.to_f32()
+}
+
+fn run(mut p: Particles, seconds: f32) {
+    for _ in 0..(seconds * 60.0).to_u32() { p.step([], 1.0 / 60.0) }
+}
+
+test "a full pool recycles its oldest particles" {
+    let p = Particles.new(10)
+    p.step([ask(.SkidPuff, 0.0, 5)], 0.01)
+    p.step([ask(.SkidPuff, 100.0, 5)], 0.01)
+    p.step([ask(.SkidPuff, 200.0, 3)], 0.01)
+    let out = written(p)
     assert out.len() == 10 * core.PARTICLE_FLOATS
-    assert out[core.PARTICLE_FLOATS - 1] == core.ParticleKind.SkidPuff.index().to_f32()
-    p.step([], 5.0)
-    out.clear()
+    assert near(out, 0.0) == 2
+    assert near(out, 100.0) == 5
+    assert near(out, 200.0) == 3
+}
+
+test "one huge request fills the pool and no more" {
+    let p = Particles.new(10)
+    p.step([ask(.Poof, 0.0, std.u32.MAX), ask(.Poof, 100.0, 4)], 0.01)
+    let out = written(p)
+    assert out.len() == 10 * core.PARTICLE_FLOATS
+    assert near(out, 100.0) == 4
+}
+
+test "a pool without room stays empty" {
+    let p = Particles.new(0)
+    p.step([ask(.Crumb, 0.0, 3)], 0.01)
+    assert written(p).is_empty()
+}
+
+test "every kind lives out its lifetime and then dies" {
+    for kind in core.PARTICLE_KINDS {
+        let look = look_of(kind)
+        let p = Particles.new(8)
+        p.step([ask(kind, 0.0, 8)], 0.0)
+        p.step([], look.life_min * 0.95)
+        assert written(p).len() == 8 * core.PARTICLE_FLOATS
+        p.step([], look.life_max)
+        assert written(p).is_empty()
+    }
+}
+
+test "write gives each kind's index and sane sizes and colours all its life" {
+    for kind in core.PARTICLE_KINDS {
+        let p = Particles.new(4)
+        p.step([ask(kind, 0.0, 4)], 0.0)
+        for _ in 0..200u32 {
+            let out = written(p)
+            for i in 0..out.len() / core.PARTICLE_FLOATS {
+                let at = i * core.PARTICLE_FLOATS
+                for k in 0..core.PARTICLE_FLOATS { assert out[at + k].is_finite() }
+                assert out[at + 3] >= 0.0 && out[at + 3] < 6.0
+                for k in 4..8u64 { assert out[at + k] >= 0.0 && out[at + k] <= 1.0 }
+                assert out[at + 8] == kind.index().to_f32()
+            }
+            p.step([], 0.03)
+        }
+    }
+}
+
+test "write appends to what is already there" {
+    let p = Particles.new(4)
+    p.step([ask(.Crumb, 0.0, 1)], 0.0)
+    let out: Vec<f32> = [7.0]
     p.write(mut out)
-    assert out.is_empty()
+    assert out[0] == 7.0
+    assert out.len() == 1 + core.PARTICLE_FLOATS
+}
+
+test "crumbs fall and rest on the table" {
+    let p = Particles.new(40)
+    p.step([ask(.Crumb, 0.0, 40)], 0.0)
+    run(mut p, look_of(.Crumb).life_min * 0.9)
+    let out = written(p)
+    assert mean_height(out) < 0.5
+    for i in 0..out.len() / core.PARTICLE_FLOATS { assert out[i * core.PARTICLE_FLOATS + 1] >= 0.0 }
+}
+
+test "steam rises" {
+    let p = Particles.new(40)
+    p.step([ask(.Steam, 0.0, 40)], 0.0)
+    run(mut p, 1.0)
+    assert mean_height(written(p)) > 1.4
+}
+
+test "drag slows a puff the same at any frame rate" {
+    let fast = Particles.new(1)
+    let slow = Particles.new(1)
+    let push = core.EmitRequest { kind: .SkidPuff, pos: math.Vec3.Y, vel: math.Vec3.new(8.0, 0.0, 0.0), count: 1 }
+    fast.step([push], 0.0)
+    slow.step([push], 0.0)
+    for _ in 0..30u32 { fast.step([], 0.01) }
+    for _ in 0..6u32 { slow.step([], 0.05) }
+    let a = written(fast)[0]
+    let b = written(slow)[0]
+    assert a > 0.5 && a < 2.4
+    assert (a - b).abs() < 0.05
+}
+
+fn table(kinds: [core.PropKind], zones: Vec<core.SurfaceZone>) -> core.Layout {
+    core.Layout {
+        seed: 1
+        half_x: core.TABLE_HALF_X
+        half_z: core.TABLE_HALF_Z
+        track: core.Track { points: [], width: 6.0 }
+        stations: []
+        statics: [core.Placed { kind: k, pos: math.Vec3.new(20.0, 0.0, 10.0), yaw: 1.2, scale: 1.0, tint: core.WHITE } for k in kinds]
+        colliders: []
+        zones: zones.clone()
+        dyn_props: []
+        spawn: math.Vec2.ZERO
+        spawn_yaw: 0.0
+        mirror_zones: []
+    }
+}
+
+/// What `ambient` asks for in `ticks` calls, 30 to a second.
+fn collected(l: core.Layout, ticks: u32) -> Vec<core.EmitRequest> {
+    let emits: Vec<core.EmitRequest> = []
+    for i in 1..=ticks { ambient(l, i.to_f32() / 30.0, mut emits) }
+    emits
+}
+
+test "pancakes steam from their top" {
+    let emits = collected(table([.Pancakes], []), 60)
+    assert !emits.is_empty()
+    for e in emits {
+        assert e.kind == .Steam
+        assert core.ground(e.pos).distance(math.Vec2.new(20.0, 10.0)) < core.prop_size(.Pancakes).x
+        assert e.pos.y >= core.prop_size(.Pancakes).y * 0.9
+    }
+}
+
+test "the tea steams where the turned cup is" {
+    let l = table([.Teapot], [])
+    let model = math.Mat4.from_translation(l.statics[0].pos).mul(math.Mat4.from_rotation_y(l.statics[0].yaw))
+    let cup = model.transform_point3(core.TEA_OFFSET)
+    let over_cup: u64 = 0
+    for e in collected(l, 60) {
+        assert e.kind == .Steam
+        if e.pos.distance(cup) < 0.8 { over_cup += 1 }
+    }
+    assert over_cup > 0
+}
+
+test "a boost strip glitters inside its zone" {
+    let zone = core.SurfaceZone { kind: .Boost, pos: math.Vec2.new(-9.0, 4.0), half: math.Vec2.new(1.5, 3.0), yaw: 0.8 }
+    let butter = core.SurfaceZone { kind: .Butter, pos: math.Vec2.ZERO, half: math.Vec2.ONE, yaw: 0.0 }
+    let emits = collected(table([], [zone, butter]), 90)
+    assert !emits.is_empty()
+    for e in emits {
+        assert e.kind == .Sparkle
+        assert zone.contains(core.ground(e.pos))
+    }
+}
+
+test "a table without warm food makes no steam" {
+    assert collected(table([.Salt, .Glass], []), 60).is_empty()
+}
+
+test "ambient effects leave most of the pool to the car" {
+    let zone = core.SurfaceZone { kind: .Boost, pos: math.Vec2.ZERO, half: math.Vec2.new(1.5, 3.0), yaw: 0.0 }
+    let l = table([.Pancakes, .Teapot], [zone, zone, zone, zone, zone])
+    let p = Particles.new(600)
+    let emits: Vec<core.EmitRequest> = []
+    for i in 1..=300u32 {
+        emits.clear()
+        ambient(l, i.to_f32() / 30.0, mut emits)
+        p.step(emits.view_of(), 1.0 / 30.0)
+    }
+    assert written(p).len() / core.PARTICLE_FLOATS < 200
+}
+
+fn high_camera() -> core.CameraState {
+    let eye = math.Vec3.new(1.0, 7.0, 2.0)
+    let target = math.Vec3.new(4.0, 0.0, 14.0)
+    let view = math.Mat4.look_at_rh(eye, target, math.Vec3.Y)
+    let proj = math.Mat4.perspective_rh_no(1.0, 1.5, 0.1, 100.0)
+    core.CameraState { eye, target, fov_y: 1.0, aspect: 1.5, view, proj, view_proj: proj.mul(view) }
 }
 
 test "the mirrored eye is as far below the plane as the eye is above" {
-    let cam = core.CameraState {
-        eye: math.Vec3.new(1.0, 7.0, 2.0)
-        target: math.Vec3.ZERO
-        fov_y: 1.0
-        aspect: 1.0
-        view: math.Mat4.look_at_rh(math.Vec3.new(1.0, 7.0, 2.0), math.Vec3.ZERO, math.Vec3.Y)
-        proj: math.Mat4.perspective_rh_no(1.0, 1.0, 0.1, 100.0)
-        view_proj: math.Mat4.IDENTITY
+    let m = mirror_view(high_camera(), 0.5)
+    assert m.eye.distance(math.Vec3.new(1.0, -6.0, 2.0)) < 0.001
+    assert m.target.distance(math.Vec3.new(4.0, 1.0, 14.0)) < 0.001
+}
+
+test "points on the plane keep their place on screen" {
+    let cam = high_camera()
+    let m = mirror_view(cam, 0.5)
+    for x in [-3.0f32, 2.0, 9.0] {
+        let p = math.Vec4.new(x, 0.5, 12.0, 1.0)
+        assert cam.view_proj.mul_vec4(p).sub(m.view_proj.mul_vec4(p)).length() < 0.001
     }
-    assert (mirror_view(cam, 0.5).eye.y - -6.0).abs() < 0.001
+}
+
+test "a point shows in the mirror where its reflection would be" {
+    let cam = high_camera()
+    let m = mirror_view(cam, 0.5)
+    let above = m.view_proj.mul_vec4(math.Vec4.new(3.0, 2.5, 12.0, 1.0))
+    let below = cam.view_proj.mul_vec4(math.Vec4.new(3.0, -1.5, 12.0, 1.0))
+    assert above.sub(below).length() < 0.001
 }

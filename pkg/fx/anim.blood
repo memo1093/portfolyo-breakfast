@@ -1,12 +1,52 @@
 /// Ambient emitters and the mirrored camera.
 namespace fx
 
-/// Effects the table makes by itself, such as steam. Called 30 times per second of game time,
-/// whatever the frame rate. Grey-box: none.
+/// `ambient` is called this often per second of game time.
+const TICKS: f32 = 30.0
+
+/// Ticks between two particles of the same source.
+const STEAM_EVERY: u64 = 4
+const GLITTER_EVERY: u64 = 10
+
+/// Effects the table makes by itself: steam over the pancakes, the teapot and its cup, and glitter
+/// on boost strips. Called 30 times per second of game time, whatever the frame rate.
 pub fn ambient(l: core.Layout, time: f32, mut emits: Vec<core.EmitRequest>) {
-    let _ = l.seed
-    let _ = time
-    let _ = emits.len()
+    let tick = (time * TICKS + 0.5).to_u64()
+    // Counting sources keeps them from all puffing on the same tick.
+    let source: u64 = 0
+    for p in l.statics {
+        if p.kind == .Pancakes {
+            steam(p, math.Vec3.new(0.0, core.prop_size(.Pancakes).y, 0.0), tick + source, time, mut emits)
+            source += 1
+        }
+        if p.kind == .Teapot {
+            steam(p, math.Vec3.new(-0.6, core.prop_size(.Teapot).y, 0.0), tick + source, time, mut emits)
+            steam(p, core.TEA_OFFSET, tick + source + 2, time, mut emits)
+            source += 1
+        }
+    }
+    for i in 0..l.zones.len() {
+        let z = l.zones[i]
+        if z.kind == .Boost && (tick + i * 3) % GLITTER_EVERY == 0 {
+            // Multiples of these two fractions fill the strip evenly without looking regular.
+            let n = (tick / GLITTER_EVERY % 1000 + i * 7).to_f32()
+            let across = std.f32.fract(n * 0.7549) * 1.8 - 0.9
+            let along = std.f32.fract(n * 0.5698) * 1.8 - 0.9
+            let at = core.from_local(math.Vec2.new(across * z.half.x, along * z.half.y), z.pos, z.yaw)
+            emits.push(core.EmitRequest { kind: .Sparkle, pos: core.lift(at, 0.2), vel: math.Vec3.Y, count: 1 })
+        }
+    }
+}
+
+/// Steam starts this far above its source, so the wisp's lower half isn't cut off by the dish.
+const STEAM_LIFT: f32 = 0.45
+
+/// A wisp from over `offset` on the prop, every few ticks, leaning with a slow draught.
+priv fn steam(p: core.Placed, offset: math.Vec3, tick: u64, time: f32, mut emits: Vec<core.EmitRequest>) {
+    if tick % STEAM_EVERY != 0 { return }
+    let at = core.from_local(math.Vec2.new(offset.x, offset.z).scale(p.scale), core.ground(p.pos), p.yaw)
+    let lean = math.Vec3.new(std.f32.sin(time * 0.7) * 0.35, 0.2, std.f32.cos(time * 0.45) * 0.25)
+    emits.push(core.EmitRequest { kind: .Steam, pos: core.lift(at, p.pos.y + offset.y * p.scale + STEAM_LIFT), vel: lean, count: 1 })
 }
 
 /// `cam` reflected in the plane y = `plane_y`. Its triangles wind the other way round.
