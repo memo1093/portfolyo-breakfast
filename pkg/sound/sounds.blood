@@ -1,7 +1,8 @@
 /// Every sound, made from oscillators, struck bodies and noise when the game starts.
 ///
 /// Samples are mono at `SAMPLE_RATE`. Nothing here is much brighter than 4 kHz, which keeps the
-/// sounds soft and lets the page resample them without audible artefacts.
+/// sounds soft and lets the page resample them without audible artefacts. Small speakers play little
+/// below 200 Hz, so the low sounds have something above that too.
 namespace sound
 
 pub const SAMPLE_RATE: u32 = 22050
@@ -70,9 +71,9 @@ pub fn render(s: Sound) -> Vec<f32> {
         .Slither => noise_loop(360.0, 1.6, 6.0, 0.55)
         .Music => music()
         .Thud => shot(260) { t =>
-            t.tap(0, 230.0, 0.5, 220.0, 0.05, 0.0, 0.5)
-            t.strike(0, .Felt, 310.0, 140.0, 0.2, 0.0, 0.35)
-            t.brush(0, 60.0, 700.0, 0.0, 0.12)
+            t.tap(0, 300.0, 0.55, 220.0, 0.05, 0.0, 0.4)
+            t.strike(0, .Felt, 390.0, 150.0, 0.2, 0.0, 0.7)
+            t.brush(0, 60.0, 700.0, 0.0, 0.2)
         }
         .Clink => shot(220) { t =>
             t.strike(0, .Glass, 1650.0, 200.0, 0.2, 0.0, 0.5)
@@ -88,8 +89,8 @@ pub fn render(s: Sound) -> Vec<f32> {
         }
         .Hop => shot(200) { t => t.glide_tone(0, 180.0, 240.0, 520.0, 0.0, 0.0, 0.5) }
         .Land => shot(220) { t =>
-            t.tap(0, 170.0, 0.6, 180.0, 0.05, 0.0, 0.5)
-            t.strike(0, .Felt, 240.0, 120.0, 0.1, 0.0, 0.3)
+            t.tap(0, 240.0, 0.6, 180.0, 0.05, 0.0, 0.4)
+            t.strike(0, .Felt, 310.0, 130.0, 0.1, 0.0, 0.7)
         }
         // C5; the director bends it to each dish's note.
         .Chime => shot(900) { t =>
@@ -160,15 +161,15 @@ priv fn level(mut xs: Vec<f32>, most: f32) {
     for i in 0..xs.len() { xs[i] = xs[i] * k }
 }
 
-/// Samples in one turn of the engine at rate 1, about 88 Hz.
-const ENGINE_PERIOD: u64 = 250
+/// Samples in one turn of the engine at rate 1, about 126 Hz.
+const ENGINE_PERIOD: u64 = 175
 const ENGINE_TURNS: u64 = 64
 
 /// A small motor: a few soft harmonics, each beside a copy one beat per loop away from it, and a
 /// putter at half the pitch. Everything makes whole turns in the loop, so the ends meet.
 priv fn engine() -> Vec<f32> {
     let n = ENGINE_PERIOD * ENGINE_TURNS
-    let strengths = [1.0f32, 0.62, 0.42, 0.26, 0.15, 0.08]
+    let strengths = [0.8f32, 0.72, 0.52, 0.34, 0.2, 0.1]
     let out = Vec.with_capacity<f32>(n)
     for i in 0..n {
         let at = i.to_f32() / n.to_f32()
