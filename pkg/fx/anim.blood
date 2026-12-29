@@ -38,12 +38,15 @@ pub fn ambient(l: core.Layout, time: f32, mut emits: Vec<core.EmitRequest>) {
     }
 }
 
-/// A wisp from `offset` on the prop, every few ticks, leaning with a slow draught.
+/// Steam starts this far above its source, so the wisp's lower half isn't cut off by the dish.
+const STEAM_LIFT: f32 = 0.45
+
+/// A wisp from over `offset` on the prop, every few ticks, leaning with a slow draught.
 priv fn steam(p: core.Placed, offset: math.Vec3, tick: u64, time: f32, mut emits: Vec<core.EmitRequest>) {
     if tick % STEAM_EVERY != 0 { return }
     let at = core.from_local(math.Vec2.new(offset.x, offset.z).scale(p.scale), core.ground(p.pos), p.yaw)
     let lean = math.Vec3.new(std.f32.sin(time * 0.7) * 0.35, 0.2, std.f32.cos(time * 0.45) * 0.25)
-    emits.push(core.EmitRequest { kind: .Steam, pos: core.lift(at, p.pos.y + offset.y * p.scale), vel: lean, count: 1 })
+    emits.push(core.EmitRequest { kind: .Steam, pos: core.lift(at, p.pos.y + offset.y * p.scale + STEAM_LIFT), vel: lean, count: 1 })
 }
 
 /// `cam` reflected in the plane y = `plane_y`. Its triangles wind the other way round.
