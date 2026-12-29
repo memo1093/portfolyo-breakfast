@@ -50,8 +50,12 @@ const DRIFT_FULL: f32 = 6.0
 const GRAVITY: f32 = 25.0
 const HOP_SPEED: f32 = 7.5
 const RAMP_MIN_SPEED: f32 = 5.0
-const RAMP_LIFT: f32 = 0.45
-const RAMP_MAX_LIFT: f32 = 7.5
+/// How high the spoon's handle ends. The ramp zone faces along it, from its flat end.
+const RAMP_HEIGHT: f32 = 0.8
+const RAMP_LIFT: f32 = 0.36
+const RAMP_MAX_LIFT: f32 = 6.5
+/// A higher edge than this is not climbed: a fast car hops over it, a slow one passes.
+const STEP_UP: f32 = 0.25
 const FALL_DEPTH: f32 = 10.0
 /// A car creeping over the edge is nudged out this fast, so it doesn't fall through the table.
 const FALL_PUSH: f32 = 4.0
@@ -149,14 +153,12 @@ priv fn substep(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyn: 
         v = core.to_local(core.ground(c.vel), math.Vec2.ZERO, c.yaw)
         v = grip(v, grip_of(c, inp, v.y) * dt)
         v.y = drive_speed(v.y, inp, c.surface, dt)
-        let up = std.f32.min(v.y.abs() * RAMP_LIFT, RAMP_MAX_LIFT)
-        if c.surface == .Ramp && v.y.abs() > RAMP_MIN_SPEED { take_off(mut c, up) }
     }
     c.speed = v.y
     c.vel = core.lift(core.from_local(v, math.Vec2.ZERO, c.yaw), c.vel.y)
     let slide = if c.airborne { 0.0 } else { std.f32.clamp(v.x.abs() / DRIFT_FULL, 0.0, 1.0) }
     c.drift = std.f32.lerp(c.drift, slide, core.approach(12.0, dt))
-    lean(mut c, (c.speed - old_speed) / dt, (c.yaw - old_yaw) / dt, dt)
+    lean(mut c, l, (c.speed - old_speed) / dt, (c.yaw - old_yaw) / dt, dt)
 
     move_car(mut c, inp, l, mut emits, dt)
     let hit = step_props(mut dyn, mut c, l, dt)
@@ -210,12 +212,12 @@ priv fn drive_speed(speed: f32, inp: core.Input, surface: core.SurfaceKind, dt: 
 
 priv fn toward(x: f32, goal: f32, most: f32) -> f32 { x + std.f32.clamp(goal - x, -most, most) }
 
-/// Tips the body away from its acceleration, or along its path in the air.
-priv fn lean(mut c: core.CarState, push: f32, turning: f32, dt: f32) {
+/// Tips the body away from its acceleration and along a ramp, or along its path in the air.
+priv fn lean(mut c: core.CarState, l: core.Layout, push: f32, turning: f32, dt: f32) {
     let pitch = if c.airborne {
         -c.vel.y * 0.03
     } else {
-        -push * PITCH_LEAN
+        -push * PITCH_LEAN - (if c.pos.y > 0.0 { ramp_slope(l, core.ground(c.pos), c.yaw) } else { 0.0 })
     }
     let roll = if c.airborne { 0.0 } else { turning * c.speed * ROLL_LEAN }
     let k = core.approach(LEAN_RATE, dt)
@@ -230,7 +232,22 @@ priv fn move_car(mut c: core.CarState, inp: core.Input, l: core.Layout, mut emit
     hit_solids(mut c, inp, l, old, mut emits, dt)
 
     let over = c.pos.x.abs() > l.half_x || c.pos.z.abs() > l.half_z
-    if c.pos.y > 0.0 || (c.airborne && c.vel.y > 0.0) { return }
+    let rise = ramp_height(l, core.ground(c.pos)) - c.pos.y
+    if !c.airborne && !over {
+        let speed = c.speed.abs()
+        let up = if speed > RAMP_MIN_SPEED { std.f32.min(speed * RAMP_LIFT, RAMP_MAX_LIFT) } else { 0.0 }
+        if rise.abs() <= STEP_UP {
+            c.pos.y += rise
+        } else if rise < 0.0 {
+            // Off the end, or off the side, which only drops.
+            take_off(mut c, if c.pos.y > RAMP_HEIGHT * 0.75 { up } else { 0.0 })
+        } else if speed > RAMP_MIN_SPEED {
+            take_off(mut c, HOP_SPEED)
+        }
+        return
+    }
+    let floor = if rise <= STEP_UP { c.pos.y + rise } else { 0.0 }
+    if c.pos.y > floor || c.vel.y > 0.0 { return }
     if over {
         start_fall(mut c, l)
         puff(mut emits, .Crumb, c.pos, 6)
@@ -240,8 +257,26 @@ priv fn move_car(mut c: core.CarState, inp: core.Input, l: core.Layout, mut emit
         if c.vel.y < -4.0 { puff(mut emits, .SkidPuff, core.lift(core.ground(c.pos), 0.1), 6) }
         c.airborne = false
     }
-    c.pos.y = 0.0
+    c.pos.y = floor
     c.vel.y = 0.0
+}
+
+/// The height of the ramp under a point, 0 beside one.
+priv fn ramp_height(l: core.Layout, p: math.Vec2) -> f32 {
+    for z in l.zones {
+        if z.kind == .Ramp && z.contains(p) {
+            return RAMP_HEIGHT * (core.to_local(p, z.pos, z.yaw).y / z.half.y + 1.0) * 0.5
+        }
+    }
+    0.0
+}
+
+/// How steeply the ramp under a point climbs along `yaw`.
+priv fn ramp_slope(l: core.Layout, p: math.Vec2, yaw: f32) -> f32 {
+    for z in l.zones {
+        if z.kind == .Ramp && z.contains(p) { return RAMP_HEIGHT * 0.5 / z.half.y * std.f32.cos(yaw - z.yaw) }
+    }
+    0.0
 }
 
 /// Stops the car at solids it isn't above, bounces it softly and turns it along them.

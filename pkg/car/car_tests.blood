@@ -552,3 +552,33 @@ test "holding the gas gets out of a pocket between solids" {
         assert away > 9.0
     }
 }
+
+test "the car drives up a ramp, nose first, and takes off at its high end" {
+    let l = plain()
+    l.zones.push(zone(.Ramp, 8.0, 4.0))
+    let c = rolling(l, 12.0)
+    let tilt: f32 = 0.0
+    for _ in 0..90u32 {
+        tick(mut c, l, controls(0.0, 1.0, 0.0))
+        if c.pos.z > 4.5 && c.pos.z < 11.5 {
+            assert !c.airborne && (c.pos.y - RAMP_HEIGHT * (c.pos.z - 4.0) / 8.0).abs() < 0.02
+            tilt = std.f32.min(tilt, c.pitch)
+        }
+        if c.pos.z > 12.2 && c.pos.z < 13.0 { assert c.airborne && c.pos.y > RAMP_HEIGHT * 0.9 }
+    }
+    assert tilt < -0.05
+}
+
+test "the high end of a ramp throws a fast car over it" {
+    let l = plain()
+    l.zones.push(zone(.Ramp, 8.0, 4.0))
+    l.spawn = math.Vec2.new(0.0, 20.0)
+    l.spawn_yaw = std.f32.PI
+    let c = rolling(l, 13.0)
+    let top: f32 = 0.0
+    for _ in 0..90u32 {
+        tick(mut c, l, controls(0.0, 1.0, 0.0))
+        top = std.f32.max(top, c.pos.y)
+    }
+    assert top > RAMP_HEIGHT && !c.airborne && c.pos.y == 0.0 && c.pos.z < 4.0
+}
