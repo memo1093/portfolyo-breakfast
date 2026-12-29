@@ -60,36 +60,39 @@ priv fn exit(p: math.Vec2, radius: f32, c: core.Collider) -> (math.Vec2, f32) {
 }
 
 /// Moves the awake props and knocks away those the car touches. Returns where it hit a sugar cube.
-priv fn step_props(mut dyn: Vec<core.DynProp>, mut c: core.CarState, l: core.Layout, dt: f32) -> Option<math.Vec3> {
+priv fn step_props(mut dyn: Vec<core.DynProp>, mut c: core.CarState, l: core.Layout, mut hits: Vec<core.Hit>, dt: f32) -> Option<math.Vec3> {
     let dust: Option<math.Vec3> = .None
     for d in mut dyn {
-        let hit = !c.falling && knock(mut d, mut c)
-        if hit && d.kind == .SugarCube { dust = .Some(d.pos.add(math.Vec3.new(0.0, d.radius, 0.0))) }
+        let speed = if c.falling { 0.0 } else { knock(mut d, mut c) }
+        if speed > 0.0 {
+            hits.push(core.Hit { prop: .Some(d.kind), pos: d.pos, speed })
+            if d.kind == .SugarCube { dust = .Some(d.pos.add(math.Vec3.new(0.0, d.radius, 0.0))) }
+        }
         if d.awake { step_prop(mut d, l, dt) }
     }
     dust
 }
 
-/// Pushes a prop out of the car's way. True if the car struck it with some speed.
-priv fn knock(mut d: core.DynProp, mut c: core.CarState) -> bool {
+/// Pushes a prop out of the car's way. Returns how fast the car struck it, 0 for a gentle push.
+priv fn knock(mut d: core.DynProp, mut c: core.CarState) -> f32 {
     let gap = core.ground(d.pos).sub(core.ground(c.pos))
     let reach = d.radius + core.CAR_RADIUS
     let far = gap.length()
     let apart = d.pos.y < -0.5 || c.pos.y > d.pos.y + d.radius * 2.0 || d.pos.y > c.pos.y + core.prop_size(.Car).y
-    if far >= reach || apart { return false }
+    if far >= reach || apart { return 0.0 }
     let away = if far < 0.0001 { core.ground(core.forward(c.yaw)) } else { gap.scale(1.0 / far) }
     d.pos = d.pos.add(core.lift(away.scale(reach - far), 0.0))
     d.awake = true
     let closing = core.ground(c.vel).sub(core.ground(d.vel)).dot(away)
-    if closing <= 0.0 { return false }
+    if closing <= 0.0 { return 0.0 }
     let mass = std.f32.max(d.mass, 0.01)
     let kick = closing * PROP_KICK / (1.0 + mass)
     d.vel = d.vel.add(core.lift(away.scale(kick), 0.0))
     c.vel = c.vel.sub(core.lift(away.scale(kick * mass), 0.0))
     c.speed = c.vel.dot(core.forward(c.yaw))
-    if closing < 2.0 { return false }
+    if closing < 2.0 { return 0.0 }
     d.vel.y = std.f32.max(d.vel.y, std.f32.min(closing * PROP_LIFT / (1.0 + mass * 2.0), PROP_MAX_LIFT))
-    true
+    closing
 }
 
 /// How fast a prop on the table loses speed: cubes scrape, round things roll on.

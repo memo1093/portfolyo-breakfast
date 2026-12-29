@@ -54,7 +54,8 @@ fn controls(steer: f32, throttle: f32, brake: f32) -> core.Input {
 fn tick(mut c: core.CarState, l: core.Layout, inp: core.Input) {
     let dyn: Vec<core.DynProp> = []
     let emits: Vec<core.EmitRequest> = []
-    step(mut c, inp, l, mut dyn, mut emits, FRAME)
+    let hits: Vec<core.Hit> = []
+    step(mut c, inp, l, mut dyn, mut emits, mut hits, FRAME)
 }
 
 fn drive(mut c: core.CarState, l: core.Layout, inp: core.Input, frames: u32) {
@@ -313,13 +314,14 @@ test "driving off the edge falls, then respawns at spawn with a poof" {
     l.spawn = math.Vec2.new(3.0, 20.0)
     let dyn: Vec<core.DynProp> = []
     let emits: Vec<core.EmitRequest> = []
+    let hits: Vec<core.Hit> = []
     let c = new_car(l)
     let fell = false
     let back = false
     for _ in 0..600u32 {
         if back { break }
         emits.clear()
-        step(mut c, controls(0.0, 1.0, 0.0), l, mut dyn, mut emits, FRAME)
+        step(mut c, controls(0.0, 1.0, 0.0), l, mut dyn, mut emits, mut hits, FRAME)
         fell = fell || c.falling
         assert c.falling || c.pos.z <= l.half_z
         back = c.respawned
@@ -331,7 +333,7 @@ test "driving off the edge falls, then respawns at spawn with a poof" {
         if e.kind == .Poof && e.pos.distance(c.pos) < 4.0 { near += e.count }
     }
     assert near > 0
-    step(mut c, controls(0.0, 0.0, 0.0), l, mut dyn, mut emits, FRAME)
+    step(mut c, controls(0.0, 0.0, 0.0), l, mut dyn, mut emits, mut hits, FRAME)
     assert !c.respawned
 }
 
@@ -372,7 +374,8 @@ test "the reset button respawns at once" {
     reset.buttons = core.BUTTON_RESET
     let dyn: Vec<core.DynProp> = []
     let emits: Vec<core.EmitRequest> = []
-    step(mut c, reset, l, mut dyn, mut emits, FRAME)
+    let hits: Vec<core.Hit> = []
+    step(mut c, reset, l, mut dyn, mut emits, mut hits, FRAME)
     assert c.respawned && c.pos == math.Vec3.ZERO && c.yaw == 0.0 && c.speed == 0.0
     assert asked(emits, .Poof) > 0
 }
@@ -381,9 +384,10 @@ test "a frame of no time changes nothing" {
     let l = plain()
     let dyn: Vec<core.DynProp> = [prop(.SugarCube, 0.5, 1.0)]
     let emits: Vec<core.EmitRequest> = []
+    let hits: Vec<core.Hit> = []
     let c = rolling(l, 9.0)
     let old = c
-    for dt in [0.0f32, -1.0, std.f32.NAN] { step(mut c, controls(1.0, 1.0, 0.0), l, mut dyn, mut emits, dt) }
+    for dt in [0.0f32, -1.0, std.f32.NAN] { step(mut c, controls(1.0, 1.0, 0.0), l, mut dyn, mut emits, mut hits, dt) }
     assert c.pos == old.pos && c.vel == old.vel && c.yaw == old.yaw && c.steer == old.steer
     assert c.speed == old.speed && c.pitch == old.pitch && c.roll == old.roll && c.wheel_spin == old.wheel_spin
     assert dyn[0].pos == math.Vec3.new(0.5, 0.0, 1.0) && !dyn[0].awake && emits.len() == 0
@@ -394,8 +398,9 @@ test "a 5 s frame is finite and does not tunnel through a shaker" {
     l.colliders.push(round(0.0, 4.0, 0.9, 2.6))
     let dyn: Vec<core.DynProp> = [prop(.Tomato, 0.0, 1.6)]
     let emits: Vec<core.EmitRequest> = []
+    let hits: Vec<core.Hit> = []
     let c = rolling(l, BOOST_SPEED)
-    step(mut c, controls(0.0, 1.0, 0.0), l, mut dyn, mut emits, 5.0)
+    step(mut c, controls(0.0, 1.0, 0.0), l, mut dyn, mut emits, mut hits, 5.0)
     assert c.pos.is_finite() && c.vel.is_finite() && c.yaw.is_finite() && c.pitch.is_finite() && c.roll.is_finite()
     assert c.pos.z < 4.0
     assert overlap(core.ground(c.pos), core.CAR_RADIUS, l.colliders[0]) < 0.01
@@ -408,10 +413,11 @@ test "the drive is much the same at 30, 60 and 144 frames a second" {
     for rate in [30u32, 60, 144] {
         let dyn: Vec<core.DynProp> = []
         let emits: Vec<core.EmitRequest> = []
+        let hits: Vec<core.Hit> = []
         let c = new_car(l)
         for i in 0..rate * 3 {
             let steer = if i > rate { 0.6 } else { 0.0 }
-            step(mut c, controls(steer, 1.0, 0.0), l, mut dyn, mut emits, 1.0 / rate.to_f32())
+            step(mut c, controls(steer, 1.0, 0.0), l, mut dyn, mut emits, mut hits, 1.0 / rate.to_f32())
         }
         ends.push(c.pos)
     }
@@ -435,14 +441,15 @@ test "a hit sugar cube flies off in a cloud of dust and comes to rest flat" {
     let l = plain()
     let dyn: Vec<core.DynProp> = [prop(.SugarCube, 0.3, 8.0)]
     let emits: Vec<core.EmitRequest> = []
+    let hits: Vec<core.Hit> = []
     let c = new_car(l)
     let fastest: f32 = 0.0
     for _ in 0..90u32 {
-        step(mut c, controls(0.0, 1.0, 0.0), l, mut dyn, mut emits, FRAME)
+        step(mut c, controls(0.0, 1.0, 0.0), l, mut dyn, mut emits, mut hits, FRAME)
         fastest = std.f32.max(fastest, core.ground(dyn[0].vel).length())
     }
     assert fastest > 5.0 && asked(emits, .SugarDust) > 0
-    for _ in 0..600u32 { step(mut c, controls(0.0, 0.0, 1.0), l, mut dyn, mut emits, FRAME) }
+    for _ in 0..600u32 { step(mut c, controls(0.0, 0.0, 1.0), l, mut dyn, mut emits, mut hits, FRAME) }
     assert !dyn[0].awake && dyn[0].vel == math.Vec3.ZERO && dyn[0].pos.y == 0.0
     let turns = dyn[0].roll / std.f32.HALF_PI
     assert (turns - std.f32.round(turns)).abs() < 0.01
@@ -450,6 +457,7 @@ test "a hit sugar cube flies off in a cloud of dust and comes to rest flat" {
 
 test "a tomato rolls further than a sugar cube" {
     let l = plain()
+    let hits: Vec<core.Hit> = []
     let went: Vec<f32> = []
     for kind in [core.PropKind.Tomato, core.PropKind.SugarCube] {
         let dyn: Vec<core.DynProp> = [prop(kind, 0.0, 0.0)]
@@ -457,9 +465,9 @@ test "a tomato rolls further than a sugar cube" {
         dyn[0].awake = true
         let away = new_car(l)
         away.pos = math.Vec3.new(100.0, 0.0, 0.0)
-        step_props(mut dyn, mut away, l, 1.0 / 120.0)
+        step_props(mut dyn, mut away, l, mut hits, 1.0 / 120.0)
         assert dyn[0].roll > 0.0
-        for _ in 0..1800u32 { step_props(mut dyn, mut away, l, 1.0 / 120.0) }
+        for _ in 0..1800u32 { step_props(mut dyn, mut away, l, mut hits, 1.0 / 120.0) }
         assert !dyn[0].awake
         went.push(dyn[0].pos.z)
     }
@@ -471,9 +479,10 @@ test "a prop stays out of solids" {
     l.colliders.push(round(0.0, 14.0, 1.0, 2.6))
     let dyn: Vec<core.DynProp> = [prop(.Olive, 0.1, 8.0)]
     let emits: Vec<core.EmitRequest> = []
+    let hits: Vec<core.Hit> = []
     let c = new_car(l)
     for _ in 0..400u32 {
-        step(mut c, controls(0.0, 1.0, 0.0), l, mut dyn, mut emits, FRAME)
+        step(mut c, controls(0.0, 1.0, 0.0), l, mut dyn, mut emits, mut hits, FRAME)
         assert overlap(core.ground(dyn[0].pos), dyn[0].radius, l.colliders[0]) < 0.01
     }
 }
@@ -484,7 +493,8 @@ test "a prop knocked over the edge falls and is left behind" {
     dyn[0].vel = math.Vec3.new(0.0, 0.0, 10.0)
     dyn[0].awake = true
     let away = new_car(l)
-    for _ in 0..1200u32 { step_props(mut dyn, mut away, l, 1.0 / 120.0) }
+    let hits: Vec<core.Hit> = []
+    for _ in 0..1200u32 { step_props(mut dyn, mut away, l, mut hits, 1.0 / 120.0) }
     assert dyn[0].pos.y < -20.0 && !dyn[0].awake
 }
 
@@ -495,8 +505,9 @@ test "a heavy prop costs the car more speed than a light one" {
         let dyn: Vec<core.DynProp> = [prop(.Tomato, 0.0, 4.0)]
         dyn[0].mass = mass
         let emits: Vec<core.EmitRequest> = []
+        let hits: Vec<core.Hit> = []
         let c = rolling(l, 12.0)
-        for _ in 0..20u32 { step(mut c, controls(0.0, 0.0, 0.0), l, mut dyn, mut emits, FRAME) }
+        for _ in 0..20u32 { step(mut c, controls(0.0, 0.0, 0.0), l, mut dyn, mut emits, mut hits, FRAME) }
         after.push(c.speed)
     }
     assert after[1] < after[0] && after[1] > 2.0
@@ -506,8 +517,9 @@ test "a heavy prop costs the car more speed than a light one" {
 fn second(l: core.Layout, speed: f32, inp: core.Input, rate: u32) -> Vec<core.EmitRequest> {
     let dyn: Vec<core.DynProp> = []
     let emits: Vec<core.EmitRequest> = []
+    let hits: Vec<core.Hit> = []
     let c = rolling(l, speed)
-    for _ in 0..rate { step(mut c, inp, l, mut dyn, mut emits, 1.0 / rate.to_f32()) }
+    for _ in 0..rate { step(mut c, inp, l, mut dyn, mut emits, mut hits, 1.0 / rate.to_f32()) }
     emits
 }
 
@@ -581,4 +593,39 @@ test "the high end of a ramp throws a fast car over it" {
         top = std.f32.max(top, c.pos.y)
     }
     assert top > RAMP_HEIGHT && !c.airborne && c.pos.y == 0.0 && c.pos.z < 4.0
+}
+
+/// What a car driven at `speed` for two seconds strikes on `l`, with `dyn` in the way.
+fn struck(l: core.Layout, move dyn: Vec<core.DynProp>, speed: f32, throttle: f32) -> Vec<core.Hit> {
+    let emits: Vec<core.EmitRequest> = []
+    let hits: Vec<core.Hit> = []
+    let c = rolling(l, speed)
+    for _ in 0..120u32 { step(mut c, controls(0.0, throttle, 0.0), l, mut dyn, mut emits, mut hits, FRAME) }
+    hits
+}
+
+test "a crash is reported once, at its speed" {
+    let l = plain()
+    l.colliders.push(round(0.0, 4.0, 1.0, 2.6))
+    let soft = struck(l, [], 6.5, 0.0)
+    let hard = struck(l, [], 14.0, 0.0)
+    assert soft.len() == 1 && hard.len() == 1
+    assert soft[0].prop == .None && soft[0].speed > 2.0
+    assert hard[0].speed > soft[0].speed + 5.0 && hard[0].speed < 14.5
+    assert hard[0].pos.z > 2.0 && hard[0].pos.z < 4.0
+}
+
+test "pushing at a wall is not a crash" {
+    let l = plain()
+    l.colliders.push(block(0.0, 2.3, math.Vec2.new(30.0, 1.0), 0.0))
+    assert struck(l, [], 0.0, 1.0).is_empty()
+}
+
+test "a knocked prop is reported with its kind and speed" {
+    for kind in [core.PropKind.SugarCube, core.PropKind.Olive, core.PropKind.Tomato] {
+        let hits = struck(plain(), [prop(kind, 0.3, 6.0)], 10.0, 0.0)
+        assert !hits.is_empty()
+        assert hits[0].prop == .Some(kind) && hits[0].speed > 5.0 && hits[0].speed < 11.0
+        assert hits[0].pos.z > 4.0
+    }
 }

@@ -61,6 +61,7 @@ pub struct Game {
 
     // Reused every frame.
     priv emits: Vec<core.EmitRequest>
+    priv hits: Vec<core.Hit>
     priv items: Vec<core.DrawItem>
     priv particle_floats: Vec<f32>
 }
@@ -92,6 +93,7 @@ priv fn new_game(seed: u64, lang: u32, w: u32, h: u32) -> Game needs { host.Gl, 
         last_station: .None
         bounce: 0.0
         emits: []
+        hits: []
         items: []
         particle_floats: []
         layout
@@ -161,8 +163,9 @@ priv fn frame(mut g: Game, dt_seen: f32) needs { host.Gl, host.Ui } {
     let dt = if dt_seen > 0.0 { std.f32.min(dt_seen, MAX_FRAME) } else { 0.0 }
     g.time += dt
     g.emits.clear()
+    g.hits.clear()
 
-    car.step(mut g.car, g.input, g.layout, mut g.dyn_props, mut g.emits, dt)
+    car.step(mut g.car, g.input, g.layout, mut g.dyn_props, mut g.emits, mut g.hits, dt)
     g.input.buttons = 0
     if g.car.respawned { return_to_station(mut g) }
 

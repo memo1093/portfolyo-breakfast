@@ -92,8 +92,9 @@ pub fn new_car(l: core.Layout) -> core.CarState {
     }
 }
 
-/// Moves the car and the props it knocks about, and asks for the particles they raise.
-pub fn step(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyn: Vec<core.DynProp>, mut emits: Vec<core.EmitRequest>, dt: f32) {
+/// Moves the car and the props it knocks about, asks for the particles they raise and adds what the
+/// car struck to `hits`.
+pub fn step(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyn: Vec<core.DynProp>, mut emits: Vec<core.EmitRequest>, mut hits: Vec<core.Hit>, dt: f32) {
     c.respawned = false
     if inp.buttons & core.BUTTON_RESET != 0 {
         respawn(mut c, l, mut emits)
@@ -109,7 +110,7 @@ pub fn step(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyn: Vec<
     // A little under, so 1/60 s is two steps despite rounding.
     let steps = std.f32.max(std.f32.ceil(time / STEP - 0.01), 1.0)
     for _ in 0..steps.to_u32() {
-        substep(mut c, inp, l, mut dyn, mut emits, time / steps)
+        substep(mut c, inp, l, mut dyn, mut emits, mut hits, time / steps)
         if c.respawned { return }
     }
 }
@@ -129,11 +130,11 @@ priv fn take_off(mut c: core.CarState, up: f32) {
     c.airborne = true
 }
 
-priv fn substep(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyn: Vec<core.DynProp>, mut emits: Vec<core.EmitRequest>, dt: f32) {
+priv fn substep(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyn: Vec<core.DynProp>, mut emits: Vec<core.EmitRequest>, mut hits: Vec<core.Hit>, dt: f32) {
     if c.falling {
         fall(mut c, dt)
         if c.pos.y < -FALL_DEPTH { respawn(mut c, l, mut emits) }
-        step_props(mut dyn, mut c, l, dt)
+        step_props(mut dyn, mut c, l, mut hits, dt)
         return
     }
     let rate = if inp.steer.abs() < c.steer.abs() { STEER_OUT } else { STEER_IN }
@@ -160,8 +161,8 @@ priv fn substep(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyn: 
     c.drift = std.f32.lerp(c.drift, slide, core.approach(12.0, dt))
     lean(mut c, l, (c.speed - old_speed) / dt, (c.yaw - old_yaw) / dt, dt)
 
-    move_car(mut c, inp, l, mut emits, dt)
-    let hit = step_props(mut dyn, mut c, l, dt)
+    move_car(mut c, inp, l, mut emits, mut hits, dt)
+    let hit = step_props(mut dyn, mut c, l, mut hits, dt)
     if hit is .Some(at) { puff(mut emits, .SugarDust, at, 5) }
     trail(mut c, mut emits, dt)
 }
@@ -225,11 +226,11 @@ priv fn lean(mut c: core.CarState, l: core.Layout, push: f32, turning: f32, dt: 
     c.roll = std.f32.lerp(c.roll, std.f32.clamp(roll, -MAX_LEAN, MAX_LEAN), k)
 }
 
-priv fn move_car(mut c: core.CarState, inp: core.Input, l: core.Layout, mut emits: Vec<core.EmitRequest>, dt: f32) {
+priv fn move_car(mut c: core.CarState, inp: core.Input, l: core.Layout, mut emits: Vec<core.EmitRequest>, mut hits: Vec<core.Hit>, dt: f32) {
     if c.airborne { c.vel.y -= GRAVITY * dt }
     let old = core.ground(c.pos)
     c.pos = c.pos.add(c.vel.scale(dt))
-    hit_solids(mut c, inp, l, old, mut emits, dt)
+    hit_solids(mut c, inp, l, old, mut emits, mut hits, dt)
 
     let over = c.pos.x.abs() > l.half_x || c.pos.z.abs() > l.half_z
     let rise = ramp_height(l, core.ground(c.pos)) - c.pos.y
@@ -280,12 +281,14 @@ priv fn ramp_slope(l: core.Layout, p: math.Vec2, yaw: f32) -> f32 {
 }
 
 /// Stops the car at solids it isn't above, bounces it softly and turns it along them.
-priv fn hit_solids(mut c: core.CarState, inp: core.Input, l: core.Layout, old: math.Vec2, mut emits: Vec<core.EmitRequest>, dt: f32) {
+priv fn hit_solids(mut c: core.CarState, inp: core.Input, l: core.Layout, old: math.Vec2, mut emits: Vec<core.EmitRequest>, mut hits: Vec<core.Hit>, dt: f32) {
     let at = core.ground(c.pos)
     let (clear, ok) = push_out(at, core.CAR_RADIUS, c.pos.y, l.colliders)
     if ok && clear == at { return }
     if !ok {
         // Wedged between solids: go back to where it fitted.
+        let speed = core.ground(c.vel).length()
+        if speed > CRASH_SPEED { hits.push(core.Hit { prop: .None, pos: c.pos, speed }) }
         c.pos = core.lift(old, c.pos.y)
         c.vel = math.Vec3.new(0.0, c.vel.y, 0.0)
         c.speed = 0.0
@@ -303,7 +306,9 @@ priv fn hit_solids(mut c: core.CarState, inp: core.Input, l: core.Layout, old: m
             c.speed = v.dot(core.ground(core.forward(c.yaw)))
         }
         if into > CRASH_SPEED {
-            puff(mut emits, .Crumb, core.lift(clear.sub(normal.scale(core.CAR_RADIUS)), c.pos.y + 0.5), std.f32.min(into, 12.0).to_u32())
+            let touched = core.lift(clear.sub(normal.scale(core.CAR_RADIUS)), c.pos.y + 0.5)
+            hits.push(core.Hit { prop: .None, pos: touched, speed: into })
+            puff(mut emits, .Crumb, touched, std.f32.min(into, 12.0).to_u32())
         }
         deflect(mut c, inp, normal, dt)
     }

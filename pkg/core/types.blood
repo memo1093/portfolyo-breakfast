@@ -283,5 +283,13 @@ pub struct EmitRequest {
     pub count: u32
 }
 
+/// Something the car struck at `speed`: a loose prop, or a solid when `prop` is `.None`.
+@derive(Copy)
+pub struct Hit {
+    pub prop: Option<PropKind>
+    pub pos: math.Vec3
+    pub speed: f32
+}
+
 @derive(Copy, Eq, Show)
 pub enum Quality { High, Low }
