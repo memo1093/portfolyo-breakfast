@@ -24,6 +24,18 @@ fn track_length(t: core.Track) -> f32 {
     sum
 }
 
+/// All of the loop's turning, left and right added up. An oval has one full turn.
+fn turning(t: core.Track) -> f32 {
+    let n = t.points.len()
+    let sum: f32 = 0.0
+    for i in 0..n {
+        let a = t.points[(i + 1) % n].sub(t.points[i])
+        let b = t.points[(i + 2) % n].sub(t.points[(i + 1) % n])
+        sum += std.f32.atan2(a.x * b.y - a.y * b.x, a.dot(b)).abs()
+    }
+    sum
+}
+
 fn count(l: core.Layout, kind: core.PropKind) -> u64 { l.statics.filter { p => p.kind == kind }.len() }
 
 fn count_dyn(l: core.Layout, kind: core.PropKind) -> u64 { l.dyn_props.filter { d => d.kind == kind }.len() }
@@ -202,7 +214,11 @@ fn check_start(l: core.Layout) needs { std.test.Asserts } {
     check(seed, "one start line at the spawn", lines.len() == 1 && core.ground(lines[0].pos) == l.spawn && lines[0].yaw == l.spawn_yaw)
 }
 
-fn check_table(seed: u64) needs { std.test.Asserts } { check_layout(generate(seed), seed) }
+fn check_table(seed: u64) needs { std.test.Asserts } {
+    let l = generate(seed)
+    check(seed, "the loop has curves both ways", turning(l.track) > std.f32.TAU + 1.2)
+    check_layout(l, seed)
+}
 
 fn check_layout(l: core.Layout, seed: u64) needs { std.test.Asserts } {
     check(seed, "the seed and table size", l.seed == seed && l.half_x == core.TABLE_HALF_X && l.half_z == core.TABLE_HALF_Z)

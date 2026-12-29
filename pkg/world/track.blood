@@ -11,8 +11,16 @@ const MAX_LENGTH: f32 = 310.0
 /// The tightest bend's radius.
 const MIN_RADIUS: f32 = 9.0
 
+/// Smoothing stops at this radius, a little wider so that rounding can't undo it.
+const EASY_RADIUS: f32 = 9.3
+const MAX_SMOOTHINGS: u32 = 12
+
 /// Parts of the loop that aren't neighbours stay this far apart, centre to centre.
 const MIN_SELF_GAP: f32 = 13.0
+
+/// The least turning in a loop, left and right added up. An oval has one full turn, and this asks for
+/// about 80 degrees more, which takes at least one bend the other way.
+const MIN_TURNING: f32 = std.f32.TAU + 1.4
 
 /// The centre line stays within these, so a dish fits between the track and the table's edge.
 const REACH_X: f32 = 48.0
@@ -65,22 +73,42 @@ priv fn tangent(track: core.Track, i: u64) -> math.Vec2 {
     track.points[(i + 1) % n].sub(track.points[(i + n - 1) % n]).normalize_or_zero()
 }
 
+/// A stretch where the loop is pushed in from one of the table's long sides.
+@derive(Copy)
+priv struct Dent { x: f32, side: f32, width: f32, depth: f32 }
+
 /// A loop that bends gently, stays on the table and keeps clear of itself, or none if these
 /// random numbers don't make one. It starts at the beginning of its straightest stretch.
+///
+/// It is a noisy, squared oval with two or three dents, so that it curves both ways. Bends that come
+/// out too tight are smoothed until a car can take them.
 priv fn random_track(mut rng: std.rand.Rng) -> Option<core.Track> {
-    let count = 9 + rng.below(5)
-    let half = math.Vec2.new(rng.range_f32(40.0, 50.0), rng.range_f32(24.0, 31.0))
-    let boxy = rng.range_f32(0.65, 1.0)
-    let dents = rng.range_f32(0.25, 0.75)
+    let count = 13 + rng.below(4)
+    let half = math.Vec2.new(rng.range_f32(41.0, 49.0), rng.range_f32(25.0, 29.5))
+    let boxy = rng.range_f32(0.65, 0.9)
+    let rough = rng.range_f32(0.05, 0.3)
     let turn = rng.unit_f32()
-    let bumps: i32 = 3 + rng.below(3).to_i32()
     let seed = rng.next().to_u32()
+    let side: f32 = if rng.below(2) == 0 { 1.0 } else { -1.0 }
+    let dents: Vec<Dent> = []
+    for k in 0..2 + rng.below(2) {
+        dents.push(Dent {
+            x: rng.range_f32(-26.0, 26.0)
+            side: if k % 2 == 0 { side } else { -side }
+            width: rng.range_f32(9.0, 14.0)
+            depth: rng.range_f32(0.6, 1.05)
+        })
+    }
     let controls: Vec<math.Vec2> = []
     for i in 0..count {
-        let around = (i.to_f32() + turn + rng.range_f32(-0.18, 0.18)) / count.to_f32()
+        let around = (i.to_f32() + turn + rng.range_f32(-0.12, 0.12)) / count.to_f32()
         let (s, c) = std.f32.sin_cos(around * std.f32.TAU)
-        let bump = noise.periodic_perlin2(around * bumps.to_f32(), 0.5, bumps, 4, seed)
-        let p = math.Vec2.new(boxed(c, boxy) * half.x, boxed(s, boxy) * half.y).scale(1.0 + dents * bump)
+        let bump = noise.periodic_perlin2(around * 4.0, 0.5, 4, 4, seed)
+        let p = math.Vec2.new(boxed(c, boxy) * half.x, boxed(s, boxy) * half.y).scale(1.0 + rough * bump)
+        for d in dents {
+            let off = (p.x - d.x) / d.width
+            if p.y * d.side > 0.0 { p.y *= 1.0 - d.depth * std.f32.exp(-off * off) }
+        }
         controls.push(p.clamp(math.Vec2.new(-REACH_X, -REACH_Z), math.Vec2.new(REACH_X, REACH_Z)))
     }
     let loop_points = even_points(smooth_loop(controls))
@@ -89,7 +117,12 @@ priv fn random_track(mut rng: std.rand.Rng) -> Option<core.Track> {
     let points = [loop_points[if backwards { n - 1 - i } else { i }] for i in 0..n]
     let track = core.Track { points, width: TRACK_WIDTH }
     let bends = bends_of(track)
-    if !is_drivable(track, bends) { return .None }
+    for _ in 0..MAX_SMOOTHINGS {
+        if sharpest(bends, 0, bends.len()) <= 1.0 / EASY_RADIUS { break }
+        track.points = even_points(smoothed(smoothed(track.points)))
+        bends = bends_of(track)
+    }
+    if !is_drivable(track, bends) || turning_of(bends) * track.points[0].distance(track.points[1]) < MIN_TURNING { return .None }
     .Some(from_straightest(track, bends))
 }
 
@@ -152,6 +185,12 @@ priv fn even_points(curve: Vec<math.Vec2>) -> Vec<math.Vec2> {
     out
 }
 
+/// Every point pulled towards the points three before and after it, which widens tight bends most.
+priv fn smoothed(points: Vec<math.Vec2>) -> Vec<math.Vec2> {
+    let n = points.len()
+    [points[i].scale(0.5).add(points[(i + n - 3) % n].add(points[(i + 3) % n]).scale(0.25)) for i in 0..n]
+}
+
 /// How sharply the track bends at point `i`: 1 over the bend's radius, positive towards +x at yaw 0.
 priv fn bend_at(track: core.Track, i: u64) -> f32 {
     let n = track.points.len()
@@ -167,6 +206,13 @@ priv fn sharpest(bends: Vec<f32>, from: u64, count: u64) -> f32 {
     let most: f32 = 0.0
     for k in 0..count { most = std.f32.max(most, bends[(from + k) % bends.len()].abs()) }
     most
+}
+
+/// Every bend added up, whichever way it goes.
+priv fn turning_of(bends: Vec<f32>) -> f32 {
+    let sum: f32 = 0.0
+    for b in bends { sum += b.abs() }
+    sum
 }
 
 priv fn is_drivable(track: core.Track, bends: Vec<f32>) -> bool {
