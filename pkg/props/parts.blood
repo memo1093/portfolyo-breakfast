@@ -1,0 +1,130 @@
+/// Small pieces and curves the models share.
+namespace props
+
+priv fn mix(a: math.Vec3, b: math.Vec3, t: f32) -> math.Vec3 { a.lerp(b, t) }
+
+priv fn v3(x: f32, y: f32, z: f32) -> math.Vec3 { math.Vec3.new(x, y, z) }
+
+priv fn v2(x: f32, y: f32) -> math.Vec2 { math.Vec2.new(x, y) }
+
+priv fn moved(to: math.Vec3) -> math.Mat4 { math.Mat4.from_translation(to) }
+
+/// Turned by `yaw` and leaned about the axes through its foot, then put at `to`.
+priv fn placed(to: math.Vec3, yaw: f32, lean_x: f32, lean_z: f32) -> math.Mat4 {
+    moved(to)
+        .mul(math.Mat4.from_rotation_y(yaw))
+        .mul(math.Mat4.from_rotation_x(lean_x))
+        .mul(math.Mat4.from_rotation_z(lean_z))
+}
+
+/// Stands something that was built facing up on its edge: up becomes `facing`'s +z, and what lay
+/// towards -z ends on top.
+priv fn upright(to: math.Vec3) -> math.Mat4 { moved(to).mul(math.Mat4.from_rotation_x(std.f32.HALF_PI)) }
+
+/// A lathe profile through corners of (radius, height, rounding). The rounding is how much of
+/// each side the curve takes; 0 leaves the corner sharp.
+priv fn rounded(corners: [math.Vec3]) -> Vec<math.Vec2> {
+    let out: Vec<math.Vec2> = []
+    for i in 0..corners.len() {
+        let c = corners[i].truncate()
+        let cut = corners[i].z
+        if cut <= 0.0 || i == 0 || i + 1 == corners.len() {
+            out.push(c)
+        } else {
+            let before = corners[i - 1].truncate().sub(c)
+            let after = corners[i + 1].truncate().sub(c)
+            let a = c.add(before.normalize_or_zero().scale(std.f32.min(cut, before.length() * 0.5)))
+            let b = c.add(after.normalize_or_zero().scale(std.f32.min(cut, after.length() * 0.5)))
+            for k in 0..=3u32 {
+                let t = k.to_f32() / 3.0
+                out.push(a.lerp(c, t).lerp(c.lerp(b, t), t))
+            }
+        }
+    }
+    out
+}
+
+/// A smooth curve through `points`, `steps` pieces between each pair.
+priv fn curve(points: [math.Vec3], steps: u32) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = []
+    let last = points.len() - 1
+    for i in 0..last {
+        let p0 = points[if i > 0 { i - 1 } else { 0 }]
+        let p1 = points[i]
+        let p2 = points[i + 1]
+        let p3 = points[if i + 2 <= last { i + 2 } else { last }]
+        for k in 0..steps {
+            let t = k.to_f32() / steps.to_f32()
+            let a = p1.scale(2.0)
+            let b = p2.sub(p0).scale(t)
+            let c = p0.scale(2.0).sub(p1.scale(5.0)).add(p2.scale(4.0)).sub(p3).scale(t * t)
+            let d = p1.scale(3.0).sub(p0).sub(p2.scale(3.0)).add(p3).scale(t * t * t)
+            out.push(a.add(b).add(c).add(d).scale(0.5))
+        }
+    }
+    out.push(points[last])
+    out
+}
+
+/// A smooth lathe profile through (radius, height) points.
+priv fn soft_profile(points: [math.Vec2], steps: u32) -> Vec<math.Vec2> {
+    [p.truncate() for p in curve([p.extend(0.0) for p in points], steps)]
+}
+
+/// An outline for `blob`: a box of half size `x` by `z` whose corners get sharper with `power`.
+/// 2 is an ellipse.
+priv fn squircle(angle: f32, x: f32, z: f32, power: f32) -> f32 {
+    let (s, c) = std.f32.sin_cos(angle)
+    let sum = std.f32.pow((s / x).abs(), power) + std.f32.pow((c / z).abs(), power)
+    std.f32.pow(sum, -1.0 / power)
+}
+
+/// The profile of something spilt: a round edge up to a flat top at `height`, one unit wide.
+priv fn spill(height: f32, edge: f32) -> Vec<math.Vec2> {
+    [
+        v2(1.0, 0.0), v2(1.0 - edge * 0.15, height * 0.5), v2(1.0 - edge * 0.5, height * 0.87),
+        v2(1.0 - edge, height), v2(0.5, height), v2(0.0, height),
+    ]
+}
+
+/// A plate standing on y = 0, with a coloured rim.
+priv fn plate(mut b: mesh.MeshBuilder, radius: f32, rim: math.Vec3) {
+    let r = radius
+    let shape = rounded([
+        v3(0.0, 0.0, 0.0), v3(r * 0.58, 0.0, 0.05), v3(r - 0.05, 0.26, 0.05), v3(r - 0.05, 0.36, 0.03),
+        v3(r * 0.66, 0.14, 0.25), v3(0.0, 0.14, 0.0),
+    ])
+    b.lathe(shape, 40, core.WHITE)
+    b.torus(v3(0.0, 0.32, 0.0), r - 0.09, 0.09, 40, rim)
+}
+
+/// A dot stuck on a surface: a flat button of radius `r`, `facing` out of it.
+priv fn button(mut b: mesh.MeshBuilder, at: math.Vec3, facing: math.Vec3, r: f32, thick: f32, color: math.Vec3) {
+    let from = b.mark()
+    b.ellipsoid(math.Vec3.ZERO, v3(r, thick, r), 12, color)
+    b.transform(from, math.Mat4.from_rotation_translation(math.Quat.from_rotation_arc(math.Vec3.Y, facing.normalize_or_zero()), at))
+}
+
+/// Eyes, cheeks and a smile on the front of something round of radius `r`, eyes at height `y`.
+priv fn face(mut b: mesh.MeshBuilder, y: f32, r: f32, ink: math.Vec3) {
+    for side in [-1.0f32, 1.0] {
+        let eye = core.forward(side * 0.34)
+        b.ellipsoid(eye.scale(r).add(v3(0.0, y, 0.0)), v3(0.075, 0.11, 0.075), 10, ink)
+        button(mut b, core.forward(side * 0.66).scale(r).add(v3(0.0, y - 0.18, 0.0)), core.forward(side * 0.66), 0.11, 0.04, core.BLUSH)
+    }
+    let smile: Vec<math.Vec3> = []
+    for i in 0..=6u32 {
+        let t = i.to_f32() / 3.0 - 1.0
+        smile.push(core.forward(t * 0.24).scale(r + 0.01).add(v3(0.0, y - 0.27 + t * t * 0.11, 0.0)))
+    }
+    b.tube(smile, 6, ink) { _ => 0.035 }
+}
+
+/// Five petals around a yellow middle, facing +z.
+priv fn daisy(mut b: mesh.MeshBuilder, at: math.Vec3, size: f32, petals: math.Vec3) {
+    for i in 0..5u32 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() / 5.0 * std.f32.TAU)
+        b.ellipsoid(at.add(v3(s * size * 0.6, c * size * 0.6, 0.0)), v3(size * 0.42, size * 0.42, size * 0.18), 8, petals)
+    }
+    b.ellipsoid(at.add(v3(0.0, 0.0, size * 0.1)), v3(size * 0.34, size * 0.34, size * 0.2), 8, core.HONEY)
+}

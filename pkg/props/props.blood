@@ -1,19 +1,38 @@
-/// What every object looks like. Grey-box: one tinted box or cylinder per kind.
+/// What every object looks like.
 ///
 /// A mesh fits `core.prop_size` at scale 1, stands on y = 0 over the origin and faces +z.
 namespace props
 
 pub fn build(kind: core.PropKind) -> core.MeshData {
-    let size = core.prop_size(kind)
     let b = mesh.MeshBuilder.new()
-    if kind == .Teapot {
-        // The pot, and beside it the cup that `TeaSurface` lies in.
-        b.box(math.Vec3.new(-0.9, size.y * 0.5, 0.0), math.Vec3.new(2.1, size.y * 0.5, 1.6), color(kind))
-        b.cylinder(core.TEA_OFFSET.mul(math.Vec3.new(1.0, 0.0, 1.0)), 0.85, core.TEA_OFFSET.y, 24, core.WHITE)
-    } else if is_round(kind) {
-        b.cylinder(math.Vec3.ZERO, size.x, size.y, 24, color(kind))
-    } else {
-        b.box(math.Vec3.new(0.0, size.y * 0.5, 0.0), math.Vec3.new(size.x, size.y * 0.5, size.z), color(kind))
+    match kind {
+        .Car => car_body(mut b)
+        .Wheel => wheel(mut b)
+        .Table => table(mut b)
+        .Track => { return sample_track() }
+        .EggPlate => egg_plate(mut b)
+        .Pancakes => pancakes(mut b)
+        .ToastRack => toast_rack(mut b)
+        .SpiceSet => spice_set(mut b)
+        .CerealBowl => cereal_bowl(mut b)
+        .Teapot => teapot(mut b)
+        .Salt => salt(mut b)
+        .Pepper => pepper(mut b)
+        .Glass => juice_glass(mut b)
+        .SugarCube => sugar_cube(mut b)
+        .Olive => olive(mut b)
+        .Tomato => tomato(mut b)
+        .Butter => butter_slick(mut b)
+        .Spoon => spoon(mut b)
+        .BoostStrip => boost_strip(mut b)
+        .Fork => fork(mut b)
+        .Knife => knife(mut b)
+        .Tray => tray(mut b)
+        .MilkPuddle => milk_puddle(mut b)
+        .HoneyJar => honey_jar(mut b)
+        .StartLine => start_line(mut b)
+        .TeaSurface => tea_surface(mut b)
+        .HoneySpill => honey_spill(mut b)
     }
     b.finish()
 }
@@ -28,50 +47,7 @@ pub fn material(kind: core.PropKind) -> core.Material {
         .Tray => .Mirror
         .MilkPuddle => .Milk
         .Car | .EggPlate | .CerealBowl | .Teapot | .Salt | .Pepper | .Olive | .Tomato | .Butter | .HoneyJar => .Glossy
-        .Spoon | .Fork | .Knife => .Glossy
-        .Wheel | .Track | .Pancakes | .ToastRack | .SpiceSet | .SugarCube | .StartLine => .Matte
-    }
-}
-
-pub fn track_mesh(track: core.Track) -> core.MeshData {
-    let b = mesh.MeshBuilder.new()
-    if track.points.len() > 0 {
-        let path = track.points.clone()
-        path.push(track.points[0])
-        b.ribbon(path.view_of(), track.width, 0.03, core.BLUSH)
-    }
-    b.finish()
-}
-
-priv fn is_round(kind: core.PropKind) -> bool {
-    kind is .EggPlate | .Pancakes | .CerealBowl | .Salt | .Pepper | .Glass | .Olive | .Tomato | .HoneyJar | .TeaSurface
-}
-
-priv fn color(kind: core.PropKind) -> math.Vec3 {
-    match kind {
-        .Car => core.CORAL
-        .Wheel => core.COCOA
-        .Table => core.CREAM
-        .Track => core.BLUSH
-        .EggPlate => core.WHITE
-        .Pancakes => core.HONEY
-        .ToastRack => core.TOAST
-        .SpiceSet => core.LILAC
-        .CerealBowl => core.SKY
-        .Teapot => core.MINT
-        .Salt => core.WHITE
-        .Pepper => core.COCOA
-        .Glass => core.SKY
-        .SugarCube => core.WHITE
-        .Olive => core.SAGE
-        .Tomato => core.CORAL
-        .Butter => core.BUTTER
-        .Spoon | .Fork | .Knife | .Tray => core.STEEL
-        .BoostStrip => core.PEACH
-        .MilkPuddle => core.WHITE
-        .HoneyJar => core.HONEY
-        .StartLine => core.LILAC
-        .TeaSurface => core.TOAST
-        .HoneySpill => core.HONEY
+        .SpiceSet | .Spoon | .Fork | .Knife => .Glossy
+        .Wheel | .Track | .Pancakes | .ToastRack | .SugarCube | .StartLine => .Matte
     }
 }

@@ -109,7 +109,7 @@ pub fn MeshBuilder.ellipsoid(mut b: MeshBuilder, center: math.Vec3, radii: math.
 /// A flat-lying ring: `radius` to the middle of the tube, `tube` the tube's own radius.
 pub fn MeshBuilder.torus(mut b: MeshBuilder, center: math.Vec3, radius: f32, tube: f32, segments: u32, color: math.Vec3) {
     let from = b.mark()
-    let sides = std.num.clamp(segments / 2, 6, 16)
+    let sides = std.num.clamp(segments / 12, 2, 3) * 4
     let profile: Vec<math.Vec2> = []
     for i in 0..=sides {
         let (s, c) = std.f32.sin_cos((i % sides).to_f32() / sides.to_f32() * std.f32.TAU)
