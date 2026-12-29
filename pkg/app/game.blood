@@ -58,23 +58,27 @@ pub struct Game {
     priv at_station: Option<u32>
     priv last_station: Option<u32>
     priv bounce: f32
+    priv sounds: sound.Director
+    priv muted: bool
 
     // Reused every frame.
     priv emits: Vec<core.EmitRequest>
     priv hits: Vec<core.Hit>
+    priv plays: Vec<sound.Play>
     priv items: Vec<core.DrawItem>
     priv particle_floats: Vec<f32>
 }
 
-priv fn new_game(seed: u64, lang: u32, w: u32, h: u32) -> Game needs { host.Gl, host.Ui } {
+priv fn new_game(seed: u64, lang: u32, w: u32, h: u32) -> Game needs { host.Gl, host.Ui, host.Snd } {
     // First, so the page has a list to show if anything after this fails.
     send_texts(lang)
     let layout = world.generate(seed)
+    let parked = car.new_car(layout)
     let g = Game {
         lang
         statics: build_statics(layout)
         dyn_props: layout.dyn_props.clone()
-        car: car.new_car(layout)
+        car: parked
         cam: camera.new_camera(aspect_of(w, h))
         input: core.Input { steer: 0.0, throttle: 0.0, brake: 0.0, buttons: 0 }
         particles: fx.Particles.new(PARTICLE_CAPACITY)
@@ -92,8 +96,11 @@ priv fn new_game(seed: u64, lang: u32, w: u32, h: u32) -> Game needs { host.Gl, 
         at_station: .None
         last_station: .None
         bounce: 0.0
+        sounds: sound.Director.new(parked)
+        muted: false
         emits: []
         hits: []
+        plays: []
         items: []
         particle_floats: []
         layout
@@ -101,6 +108,7 @@ priv fn new_game(seed: u64, lang: u32, w: u32, h: u32) -> Game needs { host.Gl, 
     fill_renderer(mut g)
     settle_camera(mut g)
     send_progress(g)
+    load_sounds()
     g
 }
 
@@ -131,6 +139,7 @@ priv fn regenerate(mut g: Game, seed: u64) needs { host.Gl, host.Ui } {
     g.at_station = .None
     g.last_station = .None
     g.bounce = 0.0
+    g.sounds = sound.Director.new(g.car)
     g.renderer.upload(core.PropKind.Track.index(), props.track_mesh(g.layout.track))
     settle_camera(mut g)
     host.Ui.hide_card()
@@ -158,7 +167,7 @@ priv fn lower_quality(mut g: Game) needs { host.Gl } {
     fill_renderer(mut g)
 }
 
-priv fn frame(mut g: Game, dt_seen: f32) needs { host.Gl, host.Ui } {
+priv fn frame(mut g: Game, dt_seen: f32) needs { host.Gl, host.Ui, host.Snd } {
     // The comparison is also false for NaN.
     let dt = if dt_seen > 0.0 { std.f32.min(dt_seen, MAX_FRAME) } else { 0.0 }
     g.time += dt
@@ -172,6 +181,7 @@ priv fn frame(mut g: Game, dt_seen: f32) needs { host.Gl, host.Ui } {
     camera.update(mut g.cam, g.car, focus(g), dt)
     visit_stations(mut g)
     g.bounce = std.f32.max(g.bounce - dt, 0.0)
+    hear(mut g, g.input.throttle, dt)
 
     ambient(mut g, dt)
     g.particles.step(g.emits.view_of(), dt)
@@ -238,6 +248,7 @@ priv fn visit_stations(mut g: Game) needs { host.Ui } {
     send_progress(g)
     let all = g.found.popcount() == core.SECTION_COUNT
     send_toast(content.ui_text(if all { .ToastAll } else { .ToastFound }, g.lang))
+    for p in sound.discovery(section, all) { g.plays.push(p) }
     for s in g.layout.stations {
         if s.section == section { emit_find(mut g.emits, s, .Crumb, 24) }
         if all { emit_find(mut g.emits, s, .Sparkle, 16) }

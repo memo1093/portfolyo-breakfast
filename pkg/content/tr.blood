@@ -166,5 +166,6 @@ priv fn ui_tr(key: UiKey) -> str {
         .Gas => "Gaz"
         .Brake => "Fren"
         .Unsupported => "Bu tarayıcı oyunu çalıştıramıyor. Oyundaki tüm yazılar aşağıda."
+        .Mute => "Sesi kapat"
     }
 }

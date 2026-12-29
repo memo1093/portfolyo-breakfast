@@ -11,6 +11,7 @@ Package {
         Dep { name: "fx" }
         Dep { name: "gfx", allow_ffi: true }
         Dep { name: "content" }
+        Dep { name: "sound" }
         Dep { name: "math", source: .Blood, caps: [] }
     ]
     ffi: Ffi { symbols: ["game_*"] }

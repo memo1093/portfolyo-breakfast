@@ -1,0 +1,35 @@
+/// Sound passed on to the page.
+namespace app
+
+/// The volume of everything together, which keeps the loudest moments below clipping.
+const MASTER: f32 = 0.8
+
+/// Makes every sound and hands it over. One at a time, so only the longest is ever in memory.
+priv fn load_sounds() needs { host.Snd } {
+    for s in sound.SOUNDS {
+        let samples = sound.render(s)
+        host.Snd.load(s.index(), sound.SAMPLE_RATE, samples.view_of())
+    }
+    host.Snd.set_master(MASTER)
+}
+
+/// Turns this frame's changes into sound.
+priv fn hear(mut g: Game, throttle: f32, dt: f32) needs { host.Snd } {
+    g.sounds.step(g.car, throttle, g.hits.view_of(), dt, mut g.plays)
+    if !g.muted {
+        for p in g.plays { play(p) }
+        for l in g.sounds.loops() { host.Snd.set_loop(l.sound.index(), l.gain, l.rate) }
+    }
+    g.plays.clear()
+}
+
+priv fn play(p: sound.Play) needs { host.Snd } { host.Snd.play(p.sound.index(), p.gain, p.rate, p.pan) }
+
+priv fn click(g: Game) needs { host.Snd } {
+    if !g.muted { play(sound.click()) }
+}
+
+priv fn mute(mut g: Game, on: bool) needs { host.Snd } {
+    g.muted = on
+    host.Snd.set_master(if on { 0.0 } else { MASTER })
+}

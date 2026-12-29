@@ -87,3 +87,16 @@ pub extern service Ui {
     fn set_text(key: u32, text: [u8]) = "ui_set_text"
     fn log(text: [u8]) = "ui_log"
 }
+
+/// Sounds go by number. The page plays exactly what it is told, or nothing while the visitor
+/// hasn't touched the page yet, has muted it or has left it.
+pub extern service Snd {
+    /// Keeps a copy of mono samples as sound `id`.
+    fn load(id: u32, sample_rate: u32, samples: [f32]) = "snd_load"
+    /// Plays a sound once. `rate` 1 is its own pitch; `pan` runs from -1, left, to 1.
+    fn play(id: u32, gain: f32, rate: f32, pan: f32) = "snd_play"
+    /// Keeps a sound going round, starting it if need be, and glides it to this gain and rate.
+    fn set_loop(id: u32, gain: f32, rate: f32) = "snd_loop"
+    /// The volume of everything. At 0 the page stops its sound output altogether.
+    fn set_master(gain: f32) = "snd_master"
+}

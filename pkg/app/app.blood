@@ -5,7 +5,7 @@
 namespace app
 
 @export("game_init")
-pub fn game_init(seed: u64, lang: u32, w: u32, h: u32) -> u64 needs { host.Gl, host.Ui } {
+pub fn game_init(seed: u64, lang: u32, w: u32, h: u32) -> u64 needs { host.Gl, host.Ui, host.Snd } {
     std.hot.box_new(new_game(seed, lang, w, h))
 }
 
@@ -33,7 +33,7 @@ pub fn game_input(handle: u64, steer: f32, throttle: f32, brake: f32, buttons: u
 }
 
 @export("game_frame")
-pub fn game_frame(handle: u64, dt: f32) needs { host.Gl, host.Ui } {
+pub fn game_frame(handle: u64, dt: f32) needs { host.Gl, host.Ui, host.Snd } {
     let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
     frame(mut g, dt)
     let _ = std.hot.try_box_put<Game>(handle, move g)
@@ -50,6 +50,23 @@ pub fn game_set_lang(handle: u64, lang: u32) needs { host.Ui } {
 pub fn game_regen(handle: u64, seed: u64) needs { host.Gl, host.Ui } {
     let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
     regenerate(mut g, seed)
+    let _ = std.hot.try_box_put<Game>(handle, move g)
+}
+
+/// `muted` is 0 or 1. A muted game asks for no sounds at all.
+@export("game_set_muted")
+pub fn game_set_muted(handle: u64, muted: u32) needs { host.Snd } {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
+    mute(mut g, muted != 0)
+    let _ = std.hot.try_box_put<Game>(handle, move g)
+}
+
+/// One of the page's buttons was pressed. Its sound doesn't wait for a frame, because the button
+/// may be the one that stops them.
+@export("game_click")
+pub fn game_click(handle: u64) needs { host.Snd } {
+    let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
+    click(g)
     let _ = std.hot.try_box_put<Game>(handle, move g)
 }
 

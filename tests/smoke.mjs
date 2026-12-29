@@ -17,6 +17,12 @@ let shadersFail = false;
 const live = new Set();
 let wasm = null;
 
+// What the page was told about sound: samples by number, the one-shots played, and each loop's last state.
+const sounds = new Map();
+const plays = [];
+const loops = new Map();
+let volume = null;
+
 const count = (name) => calls.get(name) ?? 0;
 const text = (ptr, len) => new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(wasm.memory.buffer, ptr >>> 0, len >>> 0));
 
@@ -31,6 +37,20 @@ const special = {
   ui_set_progress: (found, total) => { progress = { found, total }; },
   ui_list_clear: () => { listed.length = 0; },
   ui_list_add: (tp, tl, bp, bl) => { listed.push({ title: text(tp, tl), body: text(bp, bl) }); },
+  snd_load(id, rate, ptr, len) {
+    sounds.set(id, { rate, samples: new Float32Array(wasm.memory.buffer, ptr >>> 0, len >>> 0).slice() });
+  },
+  snd_play(id, gain, rate, pan) {
+    assert.ok(sounds.has(id), `sound ${id} was played before it was loaded`);
+    assert.ok(gain > 0 && gain <= 1 && rate > 0.3 && rate < 3 && Math.abs(pan) <= 1, `sound ${id}: ${gain} ${rate} ${pan}`);
+    plays.push(id);
+  },
+  snd_loop(id, gain, rate) {
+    assert.ok(sounds.has(id), `loop ${id} was started before it was loaded`);
+    assert.ok(gain >= 0 && gain <= 1 && rate > 0.3 && rate < 4, `loop ${id}: ${gain} ${rate}`);
+    loops.set(id, { gain, rate, most: Math.max(gain, loops.get(id)?.most ?? 0) });
+  },
+  snd_master(gain) { volume = gain; },
   ui_log: (ptr, len) => { console.log(`[game] ${text(ptr, len)}`); },
 };
 
@@ -48,15 +68,15 @@ function stub(name) {
 
 // Specialists may not edit `host`, so every import it declares must exist on the page's side.
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
-const [declared, page] = await Promise.all([read('../pkg/host/host.blood'), read('../web/host.js')]);
-for (const [, name] of declared.matchAll(/= "((?:gl|ui)_\w+)"/g)) {
+const [declared, page, listing] = await Promise.all([read('../pkg/host/host.blood'), read('../web/host.js'), read('../pkg/sound/sounds.blood')]);
+for (const [, name] of declared.matchAll(/= "((?:gl|ui|snd)_\w+)"/g)) {
   assert.match(page, new RegExp(`\\b${name}\\b`), `web/host.js lacks ${name}`);
 }
 
 const module = await WebAssembly.compile(await readFile(new URL('../web/breakfast.wasm', import.meta.url)));
 const env = {};
 for (const { module: from, name, kind } of WebAssembly.Module.imports(module)) {
-  assert.ok(from === 'env' && kind === 'function' && /^(gl|ui)_/.test(name), `unexpected import ${from}.${name}`);
+  assert.ok(from === 'env' && kind === 'function' && /^(gl|ui|snd)_/.test(name), `unexpected import ${from}.${name}`);
   env[name] = stub(name);
 }
 wasm = (await WebAssembly.instantiate(module, { env })).exports;
@@ -70,10 +90,35 @@ function frame(game, dt = DT) {
   assert.ok(drawn() > before, 'a frame drew nothing');
 }
 
+const names = [...listing.match(/SOUNDS: \[Sound; \d+\] = \[([^\]]*)\]/)[1].matchAll(/\.(\w+)/g)].map(([, name]) => name);
+const loopCount = Number(listing.match(/LOOP_COUNT: u64 = (\d+)/)[1]);
+const id = (name) => names.indexOf(name);
+
 const game = wasm.game_init(1n, 1, 800, 600);
 assert.notEqual(game, 0n);
 assert.deepEqual(progress, { found: 0, total: 6 });
 assert.equal(listed.length, 6);
+
+// The unit tests check most sounds too, but only here do they come from the real build.
+assert.deepEqual([...sounds.keys()].sort((a, b) => a - b), names.map((_, i) => i));
+for (const [i, { rate, samples }] of sounds) {
+  const last = samples.length - 1;
+  let [top, sum, steepest] = [0, 0, 0];
+  samples.forEach((x, k) => {
+    assert.ok(Math.abs(x) <= 1, `${names[i]}: sample ${k} is ${x}`);
+    top = Math.max(top, Math.abs(x));
+    sum += x * x;
+    if (k > 0) steepest = Math.max(steepest, Math.abs(x - samples[k - 1]));
+  });
+  assert.ok(top > 0.5 && Math.sqrt(sum / samples.length) > 0.01, `${names[i]} is all but silent`);
+  assert.ok(samples.length / rate < (names[i] === 'Music' ? 40 : 2.5), `${names[i]} is too long`);
+  if (i < loopCount) assert.ok(Math.abs(samples[0] - samples[last]) <= steepest, `${names[i]} jumps where it repeats`);
+  else assert.ok(Math.max(Math.abs(samples[0]), Math.abs(samples[last])) < 0.002, `${names[i]} clicks`);
+}
+const pcm = [...sounds.values()].reduce((sum, { samples }) => sum + samples.byteLength, 0);
+assert.ok(pcm < 4e6, `${pcm} bytes of samples`);
+assert.ok(volume > 0);
+assert.equal(plays.length, 0, 'something played before the first frame');
 
 for (let i = 0; i < FRAMES; i += 1) {
   wasm.game_input(game, Math.floor(i / 60) % 2 === 0 ? 0.4 : -0.4, 1, 0, 0);
@@ -82,6 +127,26 @@ for (let i = 0; i < FRAMES; i += 1) {
 assert.ok(cards.length > 0, 'no card was shown');
 assert.equal(progress.total, 6);
 assert.ok(progress.found >= 1);
+assert.ok(loops.get(id('Engine')).most > 0.1, 'no engine');
+assert.ok(loops.get(id('Music')).gain > 0, 'no music');
+assert.ok(['Thud', 'Clink', 'Squish'].some((name) => plays.includes(id(name))), 'nothing was struck');
+assert.equal(plays.filter((sound) => sound === id('Chime')).length, progress.found, 'one chime for each dish');
+assert.ok(plays.length < FRAMES / 4, `${plays.length} sounds in ten seconds`);
+const heard = [...new Set(plays)].map((sound) => names[sound]).join(', ');
+
+wasm.game_click(game);
+assert.equal(plays.at(-1), id('Click'));
+wasm.game_set_muted(game, 1);
+assert.equal(volume, 0);
+const told = [count('snd_play'), count('snd_loop')];
+wasm.game_input(game, 0, 1, 0, 3);
+for (let i = 0; i < 60; i += 1) frame(game);
+wasm.game_click(game);
+assert.deepEqual([count('snd_play'), count('snd_loop')], told, 'a muted game asked for sounds');
+wasm.game_set_muted(game, 0);
+assert.ok(volume > 0);
+frame(game);
+assert.ok(count('snd_loop') > told[1]);
 
 wasm.game_input(game, 0, 0, 0, 1);
 frame(game);
@@ -125,4 +190,4 @@ listed.length = 0;
 assert.throws(() => wasm.game_init(1n, 1, 800, 600), /shader refused/);
 assert.equal(listed.length, 6, 'no list to fall back on');
 
-console.log(`smoke: ok, ${cards.length} card(s), ${drawn()} draw calls`);
+console.log(`smoke: ok, ${cards.length} card(s), ${drawn()} draw calls, ${(pcm / 1e6).toFixed(2)} MB of samples; heard ${heard}`);

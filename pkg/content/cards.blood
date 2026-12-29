@@ -42,13 +42,14 @@ pub enum UiKey {
     Gas
     Brake
     Unsupported
+    Mute
 }
 
 /// Every key, in the order the host numbers them. `app` sends them all, so a new key needs no change there.
-pub const UI_KEYS: [UiKey; 18] = [
+pub const UI_KEYS: [UiKey; 19] = [
     .Discovered, .ReadAsList, .CloseList, .Reset, .NewTable, .HintKeys, .HintTouch, .RotatePhone,
     .Crashed, .Reload, .ToastFound, .ToastAll, .SiteName, .SwitchLanguage, .HideCard, .Gas, .Brake,
-    .Unsupported,
+    .Unsupported, .Mute,
 ]
 
 pub fn ui_text(key: UiKey, lang: u32) -> str {

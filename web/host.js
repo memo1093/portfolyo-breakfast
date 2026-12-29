@@ -1,4 +1,4 @@
-// The page around breakfast.wasm: forwards WebGL calls, input and text. No game logic here.
+// The page around breakfast.wasm: forwards WebGL calls, sound, input and text. No game logic here.
 import { make, render } from './markup.js';
 
 const $ = (id) => document.getElementById(id);
@@ -14,11 +14,13 @@ const MAX_FRAME = 0.1;
 const MAX_DPR = 2;
 const TOAST_TIME = 2500;
 const HINT_TIME = 5000;
+const GLIDE = 0.03; // How gently a loop's gain and rate change, in seconds.
+const QUIET_DELAY = 150; // Lets a button's click finish before the sound stops.
 
 // Same order as UI_KEYS in pkg/content/cards.blood.
 const UI_KEYS = ['Discovered', 'ReadAsList', 'CloseList', 'Reset', 'NewTable', 'HintKeys', 'HintTouch',
   'RotatePhone', 'Crashed', 'Reload', 'ToastFound', 'ToastAll', 'SiteName', 'SwitchLanguage', 'HideCard',
-  'Gas', 'Brake', 'Unsupported'];
+  'Gas', 'Brake', 'Unsupported', 'Mute'];
 
 let gl = null;
 let wasm = null;
@@ -200,6 +202,124 @@ const uiImports = {
   ui_log: (ptr, len) => console.log(text(ptr, len)),
 };
 
+// --- Sound. Blood makes every sample and decides what plays; this hands it to Web Audio. The page
+// is as good without sound, so nothing here may throw into the game.
+
+const sounds = new Map(); // By number: samples until the first gesture, then audio buffers.
+const loops = new Map();
+let audio = null;
+let output = null;
+let volume = 0;
+let quietTimer = 0;
+let soundless = !globalThis.AudioContext;
+
+const audible = () => running && !soundless && volume > 0 && !document.hidden && $('list').hidden;
+
+function trySound(work) {
+  if (soundless) return;
+  try {
+    work();
+  } catch (error) {
+    console.warn('No sound:', error);
+    soundless = true;
+    settleSound();
+  }
+}
+
+function openSound() {
+  audio = new AudioContext();
+  output = audio.createGain();
+  output.gain.value = volume;
+  output.connect(audio.destination);
+  for (const [id, { rate, samples }] of sounds) {
+    const buffer = audio.createBuffer(1, samples.length, rate);
+    buffer.copyToChannel(samples, 0);
+    sounds.set(id, buffer);
+  }
+}
+
+/** Runs the audio context only while there is something to hear. */
+function settleSound() {
+  clearTimeout(quietTimer);
+  if (audio === null) return;
+  const suspend = () => audio.suspend().catch(() => {});
+  if (audible()) audio.resume().catch(() => {});
+  else if (document.hidden) suspend();
+  else quietTimer = setTimeout(suspend, QUIET_DELAY);
+}
+
+/** Browsers allow sound only from a key press, touch or click on. */
+function unlockSound() {
+  if (navigator.userActivation?.hasBeenActive === false) return;
+  if (audio === null && audible()) trySound(openSound);
+  settleSound();
+}
+for (const type of ['keydown', 'pointerdown', 'pointerup', 'click']) addEventListener(type, unlockSound);
+document.addEventListener('visibilitychange', settleSound);
+
+function startSource(id, target, rate) {
+  const source = audio.createBufferSource();
+  const gain = audio.createGain();
+  source.buffer = sounds.get(id);
+  source.playbackRate.value = rate;
+  source.connect(gain).connect(target);
+  return { source, gain: gain.gain };
+}
+
+/** Sound asked for while the context sleeps is dropped, or it would all play at once on waking. */
+const whenAwake = (work) => trySound(() => { if (audio?.state === 'running') work(); });
+
+const soundImports = {
+  snd_load(id, rate, ptr, len) {
+    if (!soundless) sounds.set(id, { rate, samples: floats(ptr, len).slice() });
+  },
+  snd_play: (id, loudness, rate, pan) => whenAwake(() => {
+    const panner = audio.createStereoPanner();
+    panner.pan.value = pan;
+    panner.connect(output);
+    const { source, gain } = startSource(id, panner, rate);
+    gain.value = loudness;
+    source.start();
+  }),
+  snd_loop: (id, loudness, rate) => whenAwake(() => {
+    if (!loops.has(id)) {
+      const loop = startSource(id, output, rate);
+      loop.gain.value = 0;
+      loop.source.loop = true;
+      loop.source.start();
+      loops.set(id, loop);
+    }
+    const { source, gain } = loops.get(id);
+    gain.setTargetAtTime(loudness, audio.currentTime, GLIDE);
+    source.playbackRate.setTargetAtTime(rate, audio.currentTime, GLIDE);
+  }),
+  snd_master(gain) {
+    volume = gain;
+    if (audio !== null) trySound(() => output.gain.setTargetAtTime(gain, audio.currentTime, GLIDE));
+    settleSound();
+  },
+};
+
+/** The visitor's choice outlives the page, unless the browser won't store anything. */
+const MUTED_KEY = 'muted';
+let muted = false;
+try {
+  muted = localStorage.getItem(MUTED_KEY) === '1';
+} catch { /* Starts with sound. */ }
+
+function sendMuted() {
+  $('mute').setAttribute('aria-pressed', muted);
+  call(() => wasm.game_set_muted(game, muted ? 1 : 0));
+}
+
+function toggleMuted() {
+  muted = !muted;
+  sendMuted();
+  try {
+    localStorage.setItem(MUTED_KEY, muted ? '1' : '0');
+  } catch { /* Lasts until the page closes. */ }
+}
+
 // --- Input.
 
 const BUTTONS = { KeyR: 1, Space: 2 };
@@ -279,6 +399,7 @@ function layOut() {
   $('rotate').hidden = failed || !upright.matches;
   $('close-list').hidden = failed || upright.matches;
   letGo();
+  settleSound();
 }
 
 function showList(open) {
@@ -378,7 +499,7 @@ async function start() {
   }
   canvas.addEventListener('webglcontextlost', () => { if (running) fail(new Error('The WebGL context was lost.')); });
 
-  const env = { ...glImports, ...uiImports };
+  const env = { ...glImports, ...uiImports, ...soundImports };
   const { instance } = await WebAssembly.instantiateStreaming(fetch('breakfast.wasm'), { env });
   wasm = instance.exports;
   wasm.__wasm_call_ctors?.();
@@ -387,18 +508,21 @@ async function start() {
   game = wasm.game_init(startSeed(), lang, Math.max(1, Math.round(canvas.clientWidth * dpr)), Math.max(1, Math.round(canvas.clientHeight * dpr)));
   fitCanvas();
   running = true;
+  sendMuted();
   new ResizeObserver(() => { resized = true; }).observe(canvas);
   last = performance.now();
   requestAnimationFrame(tick);
 }
 
 const onClick = (element, work) => element.addEventListener('click', (event) => {
+  call(() => wasm.game_click(game));
   work();
   // After a mouse click, Space should drive rather than press the button again.
   if (event.detail > 0 && $('list').hidden) document.activeElement?.blur();
 });
 onClick($('open-list'), () => showList(true));
 onClick($('close-list'), () => showList(false));
+onClick($('mute'), toggleMuted);
 onClick($('hide-card'), () => { $('card').hidden = true; });
 onClick($('reload'), () => location.reload());
 onClick($('reset'), () => { pressed |= BUTTONS.KeyR; });
@@ -420,6 +544,7 @@ const showTouch = () => document.body.classList.add('touching');
 if (matchMedia('(pointer: coarse)').matches) showTouch();
 addEventListener('pointerdown', (event) => { if (event.pointerType === 'touch') showTouch(); });
 
+sendMuted();
 setLang((query.get('lang') || navigator.language).toLowerCase().startsWith('tr') ? LANG_TR : LANG_EN);
 upright.addEventListener('change', layOut);
 layOut();

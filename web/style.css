@@ -74,6 +74,13 @@ button:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--edge); }
   font-variant-numeric: tabular-nums;
 }
 
+#mute { width: 44px; padding: 0; }
+#mute svg { display: block; width: 26px; margin: auto; fill: none; stroke: currentcolor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+#mute .horn { fill: currentcolor; }
+#mute:not([aria-pressed="true"]) .cross, #mute[aria-pressed="true"] .waves { display: none; }
+#mute[aria-pressed="true"] { background: var(--blush); box-shadow: 0 4px 0 #d98896; }
+#mute[aria-pressed="true"]:active { box-shadow: 0 1px 0 #d98896; }
+
 /* One fried egg per dish; finding the dish adds the yolk. */
 #eggs { display: flex; gap: 3px; margin-right: 4px; }
 #eggs i { width: 22px; height: 20px; border: 2px solid var(--edge); border-radius: 58% 42% 55% 45% / 50% 60% 40% 50%; }

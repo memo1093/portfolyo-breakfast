@@ -26,6 +26,7 @@ class Element {
   addEventListener(type, work) { (this.listeners[type] ??= []).push(work); }
   fire(type, event = {}) { for (const work of this.listeners[type] ?? []) work({ preventDefault() {}, ...event }); }
   closest() { return null; }
+  setAttribute(name, value) { this.attributes = { ...this.attributes, [name]: String(value) }; }
   focus() { page.activeElement = this; }
   blur() {}
   setPointerCapture() {}
@@ -40,6 +41,32 @@ class Canvas extends Element {
   getContext() { return page.webgl; }
 }
 
+/** A Web Audio stand-in that writes down what is started. `page.audio` is the last one made. */
+class FakeAudio {
+  constructor() {
+    Object.assign(this, { state: 'suspended', currentTime: 0, destination: {}, started: [], buffers: 0 });
+    page.audio = this;
+    page.contexts = (page.contexts ?? 0) + 1;
+  }
+  param() {
+    const param = { value: 1, setTargetAtTime(value) { param.value = value; } };
+    return param;
+  }
+  node(extra) { return { connect: (to) => to, ...extra }; }
+  createBuffer(channels, length, rate) {
+    this.buffers += 1;
+    return { length, rate, copyToChannel(samples) { this.samples = samples; } };
+  }
+  createGain() { return this.node({ gain: this.param() }); }
+  createStereoPanner() { return this.node({ pan: this.param() }); }
+  createBufferSource() {
+    const source = this.node({ loop: false, playbackRate: this.param(), start: () => this.started.push(source) });
+    return source;
+  }
+  async resume() { this.state = 'running'; }
+  async suspend() { this.state = 'suspended'; }
+}
+
 let page = null;
 const windowTarget = () => page.window;
 
@@ -51,8 +78,8 @@ install('ResizeObserver', class { observe() {} });
 install('devicePixelRatio', 1);
 
 /** Loads host.js into a fresh page. `query` is the address's query, `files` replaces fetched files. */
-async function open({ query = '', language = 'en-US', webgl = true, media = () => false, files = {} } = {}) {
-  page = { window: new Element('window'), media, frame: null, errors: [] };
+async function open({ query = '', language = 'en-US', webgl = true, media = () => false, files = {}, audio = FakeAudio, stored = {} } = {}) {
+  page = { window: new Element('window'), media, frame: null, errors: [], warnings: [] };
   // Every WebGL method answers with a number, which also works as an object.
   page.webgl = webgl ? new Proxy({}, { get: (_, name) => (/^[A-Z_0-9]+$/.test(name) ? 0 : () => (name === 'isContextLost' ? false : 1)) }) : null;
   const ids = {};
@@ -68,7 +95,15 @@ async function open({ query = '', language = 'en-US', webgl = true, media = () =
   }
   ids.card.parts = { '.body': new Element('div') };
   page.ids = ids;
+  page.stored = stored;
+  install('AudioContext', audio ?? undefined);
+  // null stands for a browser that refuses to store anything.
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() {
+    if (stored === null) throw new Error('storage is blocked');
+    return { getItem: (key) => stored[key] ?? null, setItem: (key, value) => { stored[key] = String(value); } };
+  } });
   install('document', {
+    hidden: false, addEventListener: (type, work) => page.window.addEventListener(type, work),
     documentElement: new Element('html'), body: new Element('body'), title: '',
     get activeElement() { return page.activeElement; },
     createElement: (tag) => new Element(tag),
@@ -85,8 +120,9 @@ async function open({ query = '', language = 'en-US', webgl = true, media = () =
     return new Response(body, { headers: { 'Content-Type': path.endsWith('.wasm') ? 'application/wasm' : 'application/json' } });
   });
   const { instantiateStreaming } = WebAssembly;
-  const log = console.error;
+  const [log, warn] = [console.error, console.warn];
   console.error = (error) => page.errors.push(error);
+  console.warn = (...parts) => page.warnings.push(parts);
   WebAssembly.instantiateStreaming = async (source, imports) => {
     page.imports = imports.env;
     const { instance } = await instantiateStreaming(source, imports);
@@ -98,7 +134,7 @@ async function open({ query = '', language = 'en-US', webgl = true, media = () =
     await new Promise((resolve) => { setTimeout(resolve, 10); });
   }
   WebAssembly.instantiateStreaming = instantiateStreaming;
-  page.restore = () => { console.error = log; };
+  page.restore = () => { console.error = log; console.warn = warn; };
   return page;
 }
 
@@ -254,6 +290,101 @@ const tests = {
     assert.equal(page.errors.length, 1);
   },
 
+  async 'sound waits for the first key or touch, then plays what the game asks for'() {
+    const { ids, window } = await open();
+    page.frame(performance.now());
+    assert.equal(page.contexts, undefined, 'an audio context before any gesture');
+    window.fire('keydown', { code: 'ArrowUp', target: {} });
+    await settled();
+    assert.equal(page.audio.state, 'running');
+    assert.ok(page.audio.buffers > 10);
+    page.frame(performance.now());
+    page.frame(performance.now());
+    assert.equal(page.audio.started.filter(({ loop }) => loop).length, 4, 'four loops, each started once');
+    const before = page.audio.started.length;
+    ids['hide-card'].fire('click', { detail: 1 });
+    assert.equal(page.audio.started.length, before + 1, 'a button clicks');
+    assert.equal(page.contexts, 1);
+    assert.equal(page.errors.length, 0);
+  },
+
+  async 'sound stops while the page is hidden or the list is open'() {
+    const { ids, window } = await open();
+    window.fire('pointerdown', {});
+    await settled();
+    document.hidden = true;
+    window.fire('visibilitychange');
+    await settled();
+    assert.equal(page.audio.state, 'suspended');
+    document.hidden = false;
+    window.fire('visibilitychange');
+    await settled();
+    assert.equal(page.audio.state, 'running');
+    ids['open-list'].fire('click', { detail: 1 });
+    await settled(300);
+    assert.equal(page.audio.state, 'suspended');
+    window.fire('pointerdown', {});
+    await settled();
+    assert.equal(page.audio.state, 'suspended', 'a touch on the list started the sound');
+    ids['close-list'].fire('click', { detail: 1 });
+    await settled();
+    assert.equal(page.audio.state, 'running');
+  },
+
+  async 'the mute button silences the game and is remembered'() {
+    const { ids, window, stored } = await open();
+    assert.deepEqual(stored, {}, 'stored before any choice');
+    const pressed = () => ids.mute.attributes['aria-pressed'];
+    assert.equal(pressed(), 'false');
+    window.fire('pointerdown', {});
+    await settled();
+    ids.mute.fire('click', { detail: 1 });
+    window.fire('click', {});
+    await settled(300);
+    assert.deepEqual([pressed(), page.audio.state, stored.muted], ['true', 'suspended', '1']);
+    window.fire('keydown', { code: 'ArrowUp', target: {} });
+    await settled();
+    assert.equal(page.audio.state, 'suspended');
+
+    // A reload with the same storage.
+    const again = await open({ stored });
+    assert.equal(again.ids.mute.attributes['aria-pressed'], 'true');
+    again.window.fire('pointerdown', {});
+    page.frame(performance.now());
+    assert.equal(page.contexts, undefined, 'a muted page made an audio context');
+    again.ids.mute.fire('click', { detail: 1 });
+    again.window.fire('click', {});
+    await settled();
+    assert.deepEqual([again.ids.mute.attributes['aria-pressed'], page.audio.state], ['false', 'running']);
+    assert.equal((await open({ stored })).ids.mute.attributes['aria-pressed'], 'false');
+  },
+
+  async 'the mute button has a name in both languages'() {
+    for (const [query, name] of [['?lang=en', 'Mute sound'], ['?lang=tr', 'Sesi kapat']]) {
+      const { ids } = await open({ query });
+      assert.ok(ids.mute);
+      const [label] = document.querySelectorAll('[data-text="Mute"]');
+      assert.equal(label.textContent, name);
+    }
+  },
+
+  async 'the game runs without Web Audio, with a broken one, and without storage'() {
+    const Refuses = class { constructor() { throw new Error('no audio device'); } };
+    const Breaks = class extends FakeAudio { createBufferSource() { throw new Error('broken'); } };
+    for (const options of [{ audio: null }, { audio: Refuses }, { audio: Breaks }, { stored: null }]) {
+      const { ids, window } = await open({ ...options });
+      window.fire('keydown', { code: 'ArrowUp', target: {} });
+      await settled();
+      for (let i = 0; i < 3; i += 1) page.frame(performance.now());
+      ids.mute.fire('click', { detail: 1 });
+      page.frame(performance.now());
+      assert.equal(ids.mute.attributes['aria-pressed'], 'true');
+      assert.equal(ids.list.hidden, true, 'the game gave up');
+      assert.equal(page.warnings.length, options.audio ? 1 : 0);
+      assert.equal(page.errors.length, 0);
+    }
+  },
+
   async 'without WebGL2, or without the wasm, the list still shows'() {
     for (const [options, reason] of [[{ webgl: false }, 'unsupported'], [{ files: { 'breakfast.wasm': null } }, 'crashed']]) {
       const { ids } = await open({ ...options, language: 'tr' });
@@ -278,6 +409,9 @@ const tests = {
     assert.doesNotMatch(html, /<(?:script|link|img)[^>]*(?:src|href)="(?:https?:)?\/\//);
   },
 };
+
+/** Lets promises, and timers up to `time` milliseconds, run. */
+const settled = (time = 0) => new Promise((resolve) => { setTimeout(resolve, time); });
 
 let failures = 0;
 for (const [name, test] of Object.entries(tests)) {

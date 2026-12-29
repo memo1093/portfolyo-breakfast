@@ -18,7 +18,8 @@
    "Kartı gizle",
    "Gaz",
    "Fren",
-   "Bu tarayıcı oyunu çalıştıramıyor. Oyundaki tüm yazılar aşağıda."
+   "Bu tarayıcı oyunu çalıştıramıyor. Oyundaki tüm yazılar aşağıda.",
+   "Sesi kapat"
   ],
   "cards": [
    {
@@ -66,7 +67,8 @@
    "Hide card",
    "Gas",
    "Brake",
-   "This browser can't run the game. All of its text is below."
+   "This browser can't run the game. All of its text is below.",
+   "Mute sound"
   ],
   "cards": [
    {

@@ -166,5 +166,6 @@ priv fn ui_en(key: UiKey) -> str {
         .Gas => "Gas"
         .Brake => "Brake"
         .Unsupported => "This browser can't run the game. All of its text is below."
+        .Mute => "Mute sound"
     }
 }
