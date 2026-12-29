@@ -1,0 +1,9 @@
+Package {
+    name: "sound"
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "math", source: .Blood, caps: [] }
+        Dep { name: "audio", source: .Blood, caps: [] }
+        Dep { name: "audio.sfx", source: .Blood, caps: [] }
+    ]
+}

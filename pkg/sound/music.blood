@@ -1,0 +1,115 @@
+/// The tune: sixteen bars in C for a music box, a soft bass and a quiet strum, 34 seconds long.
+///
+/// It keeps to the white keys, so the chimes fit over it. Notes that ring past the end go on at
+/// the start, which makes the loop seamless.
+namespace sound
+
+const BARS: u64 = 16
+
+/// Quavers in a bar.
+const STEPS: u64 = 8
+
+/// 112.5 crotchets a minute, in whole samples.
+priv fn step_frames() -> u64 { 5880 }
+
+priv fn music_frames() -> u64 { BARS * STEPS * step_frames() }
+
+/// The melody as MIDI notes, a bar per row; 0 is a rest.
+const MELODY: [[u32; 8]; 16] = [
+    [76, 0, 79, 0, 81, 79, 0, 76],
+    [72, 0, 76, 0, 74, 72, 0, 0],
+    [69, 0, 72, 0, 77, 76, 0, 72],
+    [74, 0, 0, 71, 74, 0, 0, 0],
+    [76, 0, 79, 0, 81, 79, 0, 76],
+    [71, 0, 76, 0, 79, 76, 0, 0],
+    [81, 0, 79, 0, 77, 0, 74, 0],
+    [72, 0, 0, 67, 72, 0, 0, 0],
+    [81, 0, 0, 79, 77, 0, 81, 0],
+    [79, 0, 0, 77, 74, 0, 0, 0],
+    [79, 0, 0, 76, 71, 0, 76, 0],
+    [72, 0, 0, 0, 76, 0, 0, 0],
+    [77, 0, 76, 0, 74, 0, 69, 0],
+    [71, 0, 74, 0, 79, 0, 0, 0],
+    [76, 0, 74, 0, 72, 0, 67, 0],
+    [72, 0, 0, 0, 0, 0, 0, 0],
+]
+
+/// Each bar's bass note and the three notes strummed over it.
+const CHORDS: [[u32; 4]; 16] = [
+    [48, 55, 60, 64], [45, 57, 60, 64], [41, 57, 60, 65], [43, 55, 59, 62],
+    [48, 55, 60, 64], [40, 55, 59, 64], [41, 57, 60, 65], [48, 55, 60, 64],
+    [41, 57, 60, 65], [43, 55, 59, 62], [40, 55, 59, 64], [45, 57, 60, 64],
+    [50, 57, 62, 65], [43, 55, 59, 62], [48, 55, 60, 64], [48, 55, 60, 64],
+]
+
+@derive(Copy, Eq, Show)
+priv enum Part { Lead, Bass, Strum }
+
+/// A note that starts `at` quavers into the tune.
+@derive(Copy)
+priv struct Note {
+    part: Part
+    at: u64
+    midi: u32
+}
+
+priv fn score() -> Vec<Note> {
+    let out: Vec<Note> = []
+    for bar in 0..BARS {
+        let start = bar * STEPS
+        for step in 0..STEPS {
+            let midi = MELODY[bar][step]
+            if midi != 0 { out.push(Note { part: .Lead, at: start + step, midi }) }
+        }
+        out.push(Note { part: .Bass, at: start, midi: CHORDS[bar][0] })
+        out.push(Note { part: .Bass, at: start + 4, midi: CHORDS[bar][0] })
+        for i in 1..4u64 {
+            out.push(Note { part: .Strum, at: start + 2, midi: CHORDS[bar][i] })
+            out.push(Note { part: .Strum, at: start + 6, midi: CHORDS[bar][i] })
+        }
+    }
+    out
+}
+
+/// Renders each different note once and adds it wherever the score has it.
+priv fn music() -> Vec<f32> {
+    let notes = score()
+    let mix = Vec.filled<f32>(music_frames(), 0.0)
+    for part in [Part.Lead, Part.Bass, Part.Strum] {
+        let gain: f32 = match part {
+            .Lead => 0.5
+            .Bass => 0.5
+            .Strum => 0.13
+        }
+        for midi in 36..89u32 {
+            let voice: Vec<f32> = []
+            for n in notes {
+                if n.part != part || n.midi != midi { continue }
+                if voice.is_empty() { voice = pluck(part, midi) }
+                ring(mut mix, voice, n.at * step_frames(), gain)
+            }
+        }
+    }
+    level(mut mix, PEAK)
+    mix
+}
+
+priv fn pluck(part: Part, midi: u32) -> Vec<f32> {
+    let hz = audio.midi_to_hz(midi.to_f32()).to_f64()
+    let t = blank(match part { .Lead => 700, .Bass => 800, .Strum => 300 })
+    match part {
+        .Lead => t.chime(0, hz, 650.0, 0.18, 0.0, 0.5)
+        .Bass => t.chime(0, hz, 750.0, 0.5, 0.0, 0.5)
+        .Strum => t.strike(0, .Wood, hz, 280.0, 0.2, 0.0, 0.5)
+    }
+    trim(move t)
+}
+
+/// Adds `note` to `mix` from sample `at`, going round at the end.
+priv fn ring(mut mix: Vec<f32>, note: [f32], at: u64, gain: f32) {
+    let n = mix.len()
+    for i in 0..note.len() {
+        let to = (at + i) % n
+        mix[to] = mix[to] + note[i] * gain
+    }
+}

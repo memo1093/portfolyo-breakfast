@@ -1,0 +1,86 @@
+namespace sound
+
+fn peak(xs: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for x in xs { most = std.f32.max(most, x.abs()) }
+    most
+}
+
+fn rms(xs: [f32]) -> f32 {
+    let sum: f32 = 0.0
+    for x in xs { sum += x * x }
+    std.f32.sqrt(sum / xs.len().to_f32())
+}
+
+/// The largest change from one sample to the next.
+fn steepest(xs: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for i in 1..xs.len() { most = std.f32.max(most, (xs[i] - xs[i - 1]).abs()) }
+    most
+}
+
+fn sane(xs: [f32]) -> bool {
+    for x in xs { if !(x.abs() <= 1.0) { return false } }
+    !xs.is_empty() && peak(xs) > 0.3 && rms(xs) > 0.01
+}
+
+/// A one-shot: sane, silent at both ends, and between `lo` and `hi` seconds long.
+fn one_shot(s: Sound, lo: f32, hi: f32) -> bool {
+    let xs = render(s)
+    if !sane(xs) { return false }
+    let time = xs.len().to_f32() / SAMPLE_RATE.to_f32()
+    let last = xs.len() - 1
+    let ends = std.f32.max(xs[0].abs(), xs[last].abs())
+    // The first quarter and the last three milliseconds.
+    let near = std.f32.max(peak(xs[0..6]), peak(xs[last - 60..last]))
+    ends < 0.002 && near < 0.12 && time >= lo && time <= hi
+}
+
+/// A loop: sane, and its end runs into its start like any other two samples.
+fn round(s: Sound, lo: f32, hi: f32) -> bool {
+    let xs = render(s)
+    if !sane(xs) { return false }
+    let time = xs.len().to_f32() / SAMPLE_RATE.to_f32()
+    (xs[0] - xs[xs.len() - 1]).abs() <= steepest(xs) && time >= lo && time <= hi
+}
+
+test "Sound.index matches SOUNDS and is unique" {
+    for i in 0..SOUNDS.len() { assert SOUNDS[i].index().to_u64() == i }
+}
+
+test "a thud is short and ends clean" { assert one_shot(.Thud, 0.1, 0.4) }
+test "a clink is short and ends clean" { assert one_shot(.Clink, 0.1, 0.4) }
+test "a squish is short and ends clean" { assert one_shot(.Squish, 0.1, 0.4) }
+test "a whoosh is short and ends clean" { assert one_shot(.Whoosh, 0.4, 1.0) }
+test "a hop is short and ends clean" { assert one_shot(.Hop, 0.1, 0.4) }
+test "a landing is short and ends clean" { assert one_shot(.Land, 0.1, 0.4) }
+test "a chime is short and ends clean" { assert one_shot(.Chime, 0.5, 1.2) }
+test "the fanfare is short and ends clean" { assert one_shot(.Fanfare, 1.0, 2.5) }
+test "the whistle lasts as long as the fall" { assert one_shot(.Whistle, 0.8, 1.1) }
+test "the pop is short and ends clean" { assert one_shot(.Pop, 0.05, 0.3) }
+test "the click is short and ends clean" { assert one_shot(.Click, 0.02, 0.1) }
+
+test "the engine loop joins its ends" { assert round(.Engine, 0.3, 2.0) }
+test "the skid loop joins its ends" { assert round(.Skid, 0.8, 2.0) }
+test "the butter loop joins its ends" { assert round(.Slither, 0.8, 2.0) }
+
+test "the music fills 20 to 40 seconds with whole bars" {
+    let time = music_frames().to_f32() / SAMPLE_RATE.to_f32()
+    assert time >= 20.0 && time <= 40.0
+    assert music_frames() == BARS * STEPS * step_frames()
+}
+
+test "every note of the score starts within the loop and can be heard" {
+    let notes = score()
+    assert notes.len() > 60
+    for n in notes {
+        assert n.at < BARS * STEPS
+        assert n.midi >= 36 && n.midi <= 88
+    }
+}
+
+test "a note that rings past the end goes on at the start" {
+    let mix: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+    ring(mut mix, [1.0, 2.0, 3.0], 2, 0.5)
+    assert mix[0] == 1.5 && mix[1] == 0.0 && mix[2] == 0.5 && mix[3] == 1.0
+}

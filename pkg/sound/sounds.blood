@@ -1,0 +1,213 @@
+/// Every sound, made from oscillators, struck bodies and noise when the game starts.
+///
+/// Samples are mono at `SAMPLE_RATE`. Nothing here is much brighter than 4 kHz, which keeps the
+/// sounds soft and lets the page resample them without audible artefacts.
+namespace sound
+
+pub const SAMPLE_RATE: u32 = 22050
+
+/// The loudest sample of every sound. How loud a sound plays is up to its gain.
+const PEAK: f32 = 0.9
+
+/// Fades at a one-shot's ends, so it neither starts nor stops with a click.
+const FADE_IN: f32 = 0.003
+const FADE_OUT: f32 = 0.02
+
+@derive(Copy, Eq, Show)
+pub enum Sound {
+    Engine
+    Skid
+    Slither
+    Music
+    Thud
+    Clink
+    Squish
+    Whoosh
+    Hop
+    Land
+    Chime
+    Fanfare
+    Whistle
+    Pop
+    Click
+}
+
+/// Every sound in `index` order. The first `LOOP_COUNT` play round and round, the rest once.
+pub const SOUNDS: [Sound; 15] = [
+    .Engine, .Skid, .Slither, .Music,
+    .Thud, .Clink, .Squish, .Whoosh, .Hop, .Land, .Chime, .Fanfare, .Whistle, .Pop, .Click,
+]
+pub const LOOP_COUNT: u64 = 4
+
+/// The number the page knows a sound by.
+pub fn Sound.index(s: Sound) -> u32 {
+    match s {
+        .Engine => 0
+        .Skid => 1
+        .Slither => 2
+        .Music => 3
+        .Thud => 4
+        .Clink => 5
+        .Squish => 6
+        .Whoosh => 7
+        .Hop => 8
+        .Land => 9
+        .Chime => 10
+        .Fanfare => 11
+        .Whistle => 12
+        .Pop => 13
+        .Click => 14
+    }
+}
+
+/// The samples of a sound. The same every time.
+pub fn render(s: Sound) -> Vec<f32> {
+    match s {
+        .Engine => engine()
+        // Tyres on cloth: a soft hiss around 1 kHz.
+        .Skid => noise_loop(1050.0, 1.1, 7.0, 0.15)
+        // Tyres on butter: lower and wetter, coming and going.
+        .Slither => noise_loop(360.0, 1.6, 6.0, 0.55)
+        .Music => music()
+        .Thud => shot(260) { t =>
+            t.tap(0, 230.0, 0.5, 220.0, 0.05, 0.0, 0.5)
+            t.strike(0, .Felt, 310.0, 140.0, 0.2, 0.0, 0.35)
+            t.brush(0, 60.0, 700.0, 0.0, 0.12)
+        }
+        .Clink => shot(220) { t =>
+            t.strike(0, .Glass, 1650.0, 200.0, 0.2, 0.0, 0.5)
+            t.strike(0, .Wood, 1100.0, 60.0, 0.2, 0.0, 0.3)
+        }
+        .Squish => shot(240) { t =>
+            t.glide_tone(0, 170.0, 300.0, 130.0, 0.0, 0.0, 0.5)
+            t.brush(ms(20), 150.0, 480.0, 0.0, 0.3)
+        }
+        .Whoosh => shot(750) { t =>
+            t.sweep(0, 700.0, 280.0, 1500.0, 1.2, 0.0, 0.0, 0.5)
+            t.glide_tone(0, 600.0, 220.0, 520.0, 0.0, 0.0, 0.08)
+        }
+        .Hop => shot(200) { t => t.glide_tone(0, 180.0, 240.0, 520.0, 0.0, 0.0, 0.5) }
+        .Land => shot(220) { t =>
+            t.tap(0, 170.0, 0.6, 180.0, 0.05, 0.0, 0.5)
+            t.strike(0, .Felt, 240.0, 120.0, 0.1, 0.0, 0.3)
+        }
+        // C5; the director bends it to each dish's note.
+        .Chime => shot(900) { t =>
+            t.chime(0, 523.25, 850.0, 0.25, 0.0, 0.5)
+            t.strike(0, .Bell, 1046.5, 600.0, 0.2, 0.0, 0.15)
+        }
+        .Fanfare => fanfare()
+        .Whistle => shot(950) { t => t.glide_tone(0, 930.0, 1250.0, 380.0, 0.0, 0.0, 0.5) }
+        .Pop => shot(120) { t =>
+            t.glide_tone(0, 80.0, 300.0, 850.0, 0.0, 0.0, 0.5)
+            t.modal_pop(ms(30), 0.4)
+        }
+        .Click => shot(45) { t => t.strike(0, .Wood, 880.0, 35.0, 0.1, 0.0, 0.5) }
+    }
+}
+
+/// C E G and a held C, starting after the last dish's own chime has begun.
+priv fn fanfare() -> Vec<f32> {
+    shot(1800) { t =>
+        t.chime(ms(260), 523.25, 500.0, 0.2, 0.0, 0.4)
+        t.chime(ms(400), 659.26, 500.0, 0.2, 0.0, 0.4)
+        t.chime(ms(540), 783.99, 500.0, 0.2, 0.0, 0.4)
+        for hz in [523.25f64, 659.26, 1046.5] { t.chime(ms(720), hz, 1000.0, 0.2, 0.0, 0.35) }
+    }
+}
+
+priv fn ms(n: u64) -> u64 { n * 1_000_000 }
+
+/// Records `draw` on an empty track of `length` milliseconds and trims it into a one-shot.
+priv fn shot(length: u64, draw: fn(mut audio.sfx.Track)) -> Vec<f32> {
+    let t = blank(length)
+    draw(mut t)
+    trim(move t)
+}
+
+/// An empty track of `length` milliseconds.
+priv fn blank(length: u64) -> audio.sfx.Track { audio.sfx.Track.new(ms(length), SAMPLE_RATE) }
+
+priv fn trim(move t: audio.sfx.Track) -> Vec<f32> {
+    let out = to_mono(t.to_buffer())
+    fade(mut out)
+    level(mut out, PEAK)
+    out
+}
+
+/// `audio.sfx` works in stereo with the two channels interleaved.
+priv fn to_mono(b: audio.Buffer) -> Vec<f32> {
+    let n = b.samples.len() / 2
+    let out = Vec.with_capacity<f32>(n)
+    for i in 0..n { out.push((b.samples[i * 2] + b.samples[i * 2 + 1]) * 0.5) }
+    out
+}
+
+priv fn fade(mut xs: Vec<f32>) {
+    let n = xs.len()
+    let start = (FADE_IN * SAMPLE_RATE.to_f32()).to_u64()
+    let end = (FADE_OUT * SAMPLE_RATE.to_f32()).to_u64()
+    for i in 0..std.num.min(start, n) { xs[i] = xs[i] * i.to_f32() / start.to_f32() }
+    for i in 0..std.num.min(end, n) { xs[n - 1 - i] = xs[n - 1 - i] * i.to_f32() / end.to_f32() }
+}
+
+/// Scales `xs` so that its loudest sample is `most`.
+priv fn level(mut xs: Vec<f32>, most: f32) {
+    let top: f32 = 0.0
+    for x in xs { top = std.f32.max(top, x.abs()) }
+    if top <= 0.0 { return }
+    let k = most / top
+    for i in 0..xs.len() { xs[i] = xs[i] * k }
+}
+
+/// Samples in one turn of the engine at rate 1, about 88 Hz.
+const ENGINE_PERIOD: u64 = 250
+const ENGINE_TURNS: u64 = 64
+
+/// A small motor: a few soft harmonics, each beside a copy one beat per loop away from it, and a
+/// putter at half the pitch. Everything makes whole turns in the loop, so the ends meet.
+priv fn engine() -> Vec<f32> {
+    let n = ENGINE_PERIOD * ENGINE_TURNS
+    let strengths = [1.0f32, 0.62, 0.42, 0.26, 0.15, 0.08]
+    let out = Vec.with_capacity<f32>(n)
+    for i in 0..n {
+        let at = i.to_f32() / n.to_f32()
+        let x: f32 = 0.0
+        for h in 0..strengths.len() {
+            let turns = ((h + 1) * ENGINE_TURNS).to_f32()
+            x += strengths[h] * (turn_sin(at * turns) + 0.5 * turn_sin(at * (turns + 1.0)))
+        }
+        let putter = 1.0 + 0.28 * turn_sin(at * (ENGINE_TURNS / 2).to_f32())
+        out.push(x * putter)
+    }
+    level(mut out, PEAK)
+    out
+}
+
+/// The sine of `turns` whole turns.
+priv fn turn_sin(turns: f32) -> f32 { std.f32.sin(std.f32.fract(turns) * std.f32.TAU) }
+
+const NOISE_LOOP: u64 = 26460
+const NOISE_OVERLAP: u64 = 4410
+
+/// Noise around `hz` that swells `swells` times per loop. The part past the end is blended into
+/// the start, so the ends meet.
+priv fn noise_loop(hz: f64, q: f64, swells: f32, depth: f32) -> Vec<f32> {
+    let rng = std.rand.seeded(hz.to_u64())
+    let band = audio.sfx.biquad_bandpass(SAMPLE_RATE.to_f64(), hz, q)
+    let long = Vec.with_capacity<f32>(NOISE_LOOP + NOISE_OVERLAP)
+    for _ in 0..NOISE_LOOP + NOISE_OVERLAP { long.push(band.step(rng.unit() * 2.0 - 1.0).to_f32()) }
+    let out = Vec.with_capacity<f32>(NOISE_LOOP)
+    for i in 0..NOISE_LOOP {
+        let x = long[i]
+        if i < NOISE_OVERLAP {
+            // Equal power, because the two parts have nothing in common.
+            let t = i.to_f32() / NOISE_OVERLAP.to_f32()
+            x = x * std.f32.sqrt(t) + long[NOISE_LOOP + i] * std.f32.sqrt(1.0 - t)
+        }
+        let swell = 1.0 - depth * 0.5 * (1.0 + turn_sin(i.to_f32() / NOISE_LOOP.to_f32() * swells))
+        out.push(x * swell)
+    }
+    level(mut out, PEAK)
+    out
+}

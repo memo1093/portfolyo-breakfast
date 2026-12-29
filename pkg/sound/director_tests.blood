@@ -1,0 +1,221 @@
+namespace sound
+
+const FRAME: f32 = 1.0 / 60.0
+
+fn parked() -> core.CarState {
+    core.CarState {
+        pos: math.Vec3.ZERO, yaw: 0.0, pitch: 0.0, roll: 0.0, vel: math.Vec3.ZERO, speed: 0.0,
+        steer: 0.0, wheel_spin: 0.0, drift: 0.0, surface: .Cloth,
+        airborne: false, falling: false, respawned: false,
+    }
+}
+
+fn moving(speed: f32) -> core.CarState {
+    let c = parked()
+    c.speed = speed
+    c.vel = math.Vec3.new(0.0, 0.0, speed)
+    c
+}
+
+/// What `frames` frames of the same state and the same hits play.
+fn heard(mut d: Director, c: core.CarState, hits: [core.Hit], frames: u32) -> Vec<Sound> {
+    let out: Vec<Play> = []
+    for _ in 0..frames { d.step(c, 1.0, hits, FRAME, mut out) }
+    for p in out {
+        assert p.gain > 0.0 && p.gain <= 1.0 && p.rate >= 0.4 && p.rate <= 2.5 && p.pan.abs() <= 1.0
+    }
+    [p.sound for p in out]
+}
+
+/// The loops once `c` has lasted a second.
+fn settled(c: core.CarState, throttle: f32) -> [Loop; 4] {
+    let d = Director.new(c)
+    let out: Vec<Play> = []
+    for _ in 0..60u32 { d.step(c, throttle, [], FRAME, mut out) }
+    d.loops()
+}
+
+fn hit(prop: Option<core.PropKind>, x: f32, speed: f32) -> core.Hit {
+    core.Hit { prop, pos: math.Vec3.new(x, 0.0, 1.0), speed }
+}
+
+test "driving along plays no one-shots" {
+    let d = Director.new(moving(12.0))
+    assert heard(mut d, moving(12.0), [], 120).is_empty()
+}
+
+test "the engine rises with speed and with the throttle, and stops in a fall" {
+    let idle = settled(parked(), 0.0)[0]
+    let revved = settled(parked(), 1.0)[0]
+    let fast = settled(moving(15.0), 1.0)[0]
+    assert idle.sound == .Engine && idle.gain > 0.0
+    assert revved.rate > idle.rate && revved.gain > idle.gain
+    assert fast.rate > revved.rate && fast.gain > revved.gain
+    assert settled(moving(-6.0), 0.0)[0].rate > idle.rate
+    let lost = moving(10.0)
+    lost.falling = true
+    lost.airborne = true
+    assert settled(lost, 1.0)[0].gain < 0.01
+}
+
+test "the engine's pitch glides" {
+    let d = Director.new(parked())
+    let out: Vec<Play> = []
+    for _ in 0..60u32 { d.step(parked(), 0.0, [], FRAME, mut out) }
+    let before = d.loops()[0].rate
+    d.step(moving(15.0), 1.0, [], FRAME, mut out)
+    assert (d.loops()[0].rate - before).abs() < 0.2
+}
+
+test "a drift skids, and on butter it slithers instead" {
+    assert settled(moving(12.0), 1.0)[1].gain < 0.01
+    let c = moving(12.0)
+    c.drift = 0.8
+    let dry = settled(c, 1.0)
+    assert dry[1].sound == .Skid && dry[1].gain > 0.05 && dry[2].gain < 0.01
+    c.surface = .Butter
+    let wet = settled(c, 1.0)
+    assert wet[2].sound == .Slither && wet[2].gain > 0.05 && wet[1].gain < 0.01
+    c.airborne = true
+    let up = settled(c, 1.0)
+    assert up[1].gain < 0.01 && up[2].gain < 0.01
+}
+
+test "the music plays on at its own speed" {
+    for c in [parked(), moving(20.0)] {
+        let tune = settled(c, 1.0)[3]
+        assert tune.sound == .Music && tune.gain > 0.05 && tune.rate == 1.0
+    }
+}
+
+test "the loops together leave room for the rest" {
+    let c = moving(23.0)
+    c.drift = 1.0
+    let sum: f32 = 0.0
+    for l in settled(c, 1.0) { sum += l.gain }
+    assert sum <= 0.7
+}
+
+test "a crash thuds, louder when faster" {
+    let d = Director.new(moving(5.0))
+    let out: Vec<Play> = []
+    d.step(moving(5.0), 1.0, [hit(.None, 0.0, 3.5)], FRAME, mut out)
+    for _ in 0..60u32 { d.step(moving(5.0), 1.0, [], FRAME, mut out) }
+    d.step(moving(5.0), 1.0, [hit(.None, 0.0, 14.0)], FRAME, mut out)
+    assert out.len() == 2
+    assert out[0].sound == .Thud && out[1].sound == .Thud
+    assert out[1].gain > out[0].gain * 1.5
+}
+
+test "each kind of loose prop has its sound" {
+    for (kind, sound) in [(core.PropKind.SugarCube, Sound.Clink), (core.PropKind.Olive, Sound.Clink), (core.PropKind.Tomato, Sound.Squish)] {
+        let d = Director.new(moving(8.0))
+        let got = heard(mut d, moving(8.0), [hit(.Some(kind), 0.0, 6.0)], 1)
+        assert got.len() == 1 && got[0] == sound
+    }
+}
+
+test "a pile of hits does not rattle every frame" {
+    let d = Director.new(moving(8.0))
+    let pile = [hit(.Some(.SugarCube), 0.0, 6.0), hit(.Some(.SugarCube), 0.5, 4.0), hit(.None, 0.0, 5.0)]
+    let got = heard(mut d, moving(8.0), pile, 60)
+    assert got.len() >= 4 && got.len() <= 24
+}
+
+test "a hit is heard from its side" {
+    // Yaw 0 looks along +z, which puts +x on the left.
+    let d = Director.new(moving(8.0))
+    let out: Vec<Play> = []
+    d.step(moving(8.0), 1.0, [hit(.Some(.Tomato), 1.5, 6.0)], FRAME, mut out)
+    assert out[0].pan < -0.1
+}
+
+test "a boost strip whooshes once" {
+    let d = Director.new(moving(12.0))
+    let on = moving(18.0)
+    on.surface = .Boost
+    let got = heard(mut d, on, [], 30)
+    assert got.len() == 1 && got[0] == .Whoosh
+    assert heard(mut d, moving(18.0), [], 60).is_empty()
+    assert heard(mut d, on, [], 30).len() == 1
+}
+
+test "standing on a boost strip is quiet" {
+    let on = parked()
+    on.surface = .Boost
+    let d = Director.new(parked())
+    assert heard(mut d, on, [], 30).is_empty()
+}
+
+test "a hop and its landing are heard once each" {
+    let d = Director.new(moving(10.0))
+    let up = moving(10.0)
+    up.airborne = true
+    up.vel.y = 7.0
+    let first = heard(mut d, up, [], 1)
+    assert first.len() == 1 && first[0] == .Hop
+    up.vel.y = 1.0
+    assert heard(mut d, up, [], 10).is_empty()
+    up.vel.y = -7.0
+    assert heard(mut d, up, [], 1).is_empty()
+    let down = heard(mut d, moving(10.0), [], 30)
+    assert down.len() == 1 && down[0] == .Land
+}
+
+test "rolling off a low edge is silent" {
+    let d = Director.new(moving(3.0))
+    let off = moving(3.0)
+    off.airborne = true
+    off.vel.y = -0.5
+    assert heard(mut d, off, [], 1).is_empty()
+    assert heard(mut d, moving(3.0), [], 1).is_empty()
+}
+
+test "a fall whistles once and the return pops once" {
+    let d = Director.new(moving(10.0))
+    let c = moving(10.0)
+    c.falling = true
+    c.airborne = true
+    c.vel.y = -3.0
+    let going = heard(mut d, c, [], 50)
+    assert going.len() == 1 && going[0] == .Whistle
+    let back = parked()
+    back.respawned = true
+    let got = heard(mut d, back, [], 1)
+    assert got.len() == 1 && got[0] == .Pop
+    assert heard(mut d, parked(), [], 30).is_empty()
+}
+
+test "a reset in mid air only pops" {
+    let d = Director.new(moving(10.0))
+    let c = moving(10.0)
+    c.airborne = true
+    c.vel.y = -6.0
+    heard(mut d, c, [], 1)
+    let back = parked()
+    back.respawned = true
+    let got = heard(mut d, back, [], 1)
+    assert got.len() == 1 && got[0] == .Pop
+}
+
+test "each dish has a higher note than the one before" {
+    let last: f32 = 0.0
+    for section in 0..core.SECTION_COUNT {
+        let got = discovery(section, false)
+        assert got.len() == 1 && got[0].sound == .Chime && got[0].gain > 0.0
+        assert got[0].rate > last
+        last = got[0].rate
+    }
+}
+
+test "the last dish adds the fanfare" {
+    let got = discovery(2, true)
+    assert got.len() == 2 && got[0].sound == .Chime && got[1].sound == .Fanfare
+}
+
+test "a frame of no length or a broken one keeps the loops finite" {
+    let d = Director.new(parked())
+    let out: Vec<Play> = []
+    for dt in [0.0f32, 5.0] { d.step(moving(9.0), 1.0, [], dt, mut out) }
+    for l in d.loops() { assert l.gain >= 0.0 && l.gain <= 1.0 && l.rate > 0.0 && l.rate < 4.0 }
+}

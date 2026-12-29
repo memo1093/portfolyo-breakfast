@@ -1,0 +1,209 @@
+/// Decides, frame by frame, what is heard. It only returns what to play; `app` passes that on.
+///
+/// One-shots come from changes between two frames' `CarState`, and from the hits `car` reports.
+namespace sound
+
+/// The car's cruising speed, at which the engine sings its full note. Boosts go past it.
+const CRUISE: f32 = 15.0
+
+/// How fast the loops follow the car.
+const FOLLOW: f32 = 9.0
+
+/// The least drift that is heard.
+const DRIFT_HEARD: f32 = 0.15
+
+/// A jump in upward speed that counts as taking off, and a falling speed that is heard on landing.
+const HOP_KICK: f32 = 2.0
+const LAND_HEARD: f32 = 1.5
+
+/// The least time between two sounds of a kind, so that a pile of cubes or a scrape doesn't rattle.
+const THUD_REST: f32 = 0.18
+const KNOCK_REST: f32 = 0.09
+const WHOOSH_REST: f32 = 0.5
+
+/// A hit this far to one side of the car is heard as far to that side as hits go.
+const PAN_REACH: f32 = 3.0
+const PAN_MOST: f32 = 0.6
+
+/// The six dishes' notes in semitones above C5: a pentatonic scale, pleasant in any order.
+const DISH_NOTES: [f32; 6] = [0.0, 2.0, 4.0, 7.0, 9.0, 12.0]
+
+/// Pitches that take turns, so that cubes in a row don't sound alike.
+const KNOCK_RATES: [f32; 4] = [1.0, 1.12, 0.94, 1.06]
+
+const MUSIC_GAIN: f32 = 0.22
+
+/// A sound to play once. `rate` 1 is its own pitch, and `pan` runs from -1, left, to 1.
+@derive(Copy)
+pub struct Play {
+    pub sound: Sound
+    pub gain: f32
+    pub rate: f32
+    pub pan: f32
+}
+
+/// How a loop should sound from now on.
+@derive(Copy)
+pub struct Loop {
+    pub sound: Sound
+    pub gain: f32
+    pub rate: f32
+}
+
+pub struct Director {
+    /// The car as it was a frame ago.
+    priv seen: core.CarState
+    priv engine_gain: f32
+    priv engine_rate: f32
+    priv skid: f32
+    priv slither: f32
+    priv slide_rate: f32
+
+    // Time left until the next of each may play.
+    priv thud_rest: f32
+    priv knock_rest: f32
+    priv whoosh_rest: f32
+    priv knocks: u64
+}
+
+/// The engine starts silent and fades in.
+pub fn Director.new(c: core.CarState) -> Director {
+    Director {
+        seen: c
+        engine_gain: 0.0
+        engine_rate: 0.7
+        skid: 0.0
+        slither: 0.0
+        slide_rate: 1.0
+        thud_rest: 0.0
+        knock_rest: 0.0
+        whoosh_rest: 0.0
+        knocks: 0
+    }
+}
+
+/// Takes the car and what it struck this frame, and adds the one-shots they set off to `out`.
+pub fn Director.step(mut d: Director, c: core.CarState, throttle: f32, hits: [core.Hit], dt: f32, mut out: Vec<Play>) {
+    d.thud_rest = std.f32.max(d.thud_rest - dt, 0.0)
+    d.knock_rest = std.f32.max(d.knock_rest - dt, 0.0)
+    d.whoosh_rest = std.f32.max(d.whoosh_rest - dt, 0.0)
+    follow(mut d, c, throttle, core.approach(FOLLOW, dt))
+    strike(mut d, c, hits, mut out)
+    turn(mut d, c, mut out)
+    d.seen = c
+}
+
+/// How the four loops should sound, in `SOUNDS` order.
+pub fn Director.loops(d: Director) -> [Loop; 4] {
+    [
+        Loop { sound: .Engine, gain: d.engine_gain, rate: d.engine_rate },
+        Loop { sound: .Skid, gain: d.skid, rate: d.slide_rate },
+        Loop { sound: .Slither, gain: d.slither, rate: d.slide_rate },
+        Loop { sound: .Music, gain: MUSIC_GAIN, rate: 1.0 },
+    ]
+}
+
+/// The note of a dish that was just found, and the fanfare if it was the last one.
+pub fn discovery(section: u32, all: bool) -> Vec<Play> {
+    let note = DISH_NOTES[section.to_u64() % DISH_NOTES.len()]
+    let out = [once(.Chime, 0.42, std.f32.exp2(note / 12.0))]
+    if all { out.push(once(.Fanfare, 0.42, 1.0)) }
+    out
+}
+
+/// A press of one of the page's buttons.
+pub fn click() -> Play { once(.Click, 0.22, 1.0) }
+
+priv fn once(sound: Sound, gain: f32, rate: f32) -> Play { Play { sound, gain, rate, pan: 0.0 } }
+
+/// Moves the loops a share `k` of the way to where the car's state wants them.
+priv fn follow(mut d: Director, c: core.CarState, throttle: f32, k: f32) {
+    let effort = std.f32.min(c.speed.abs() / CRUISE, 1.6)
+    // With its wheels in the air, the engine runs free.
+    let free: f32 = if c.airborne { 0.12 } else { 0.0 }
+    let rate = 0.7 + 0.75 * effort + 0.14 * throttle + free
+    let gain = if c.falling { 0.0 } else { 0.07 + 0.05 * std.f32.min(effort, 1.0) + 0.04 * throttle }
+    d.engine_rate = std.f32.lerp(d.engine_rate, rate, k)
+    d.engine_gain = std.f32.lerp(d.engine_gain, gain, k)
+
+    let slide = if c.airborne || c.falling { 0.0 } else { std.f32.clamp((c.drift - DRIFT_HEARD) / (1.0 - DRIFT_HEARD), 0.0, 1.0) }
+    let wet = c.surface == .Butter
+    // Butter is heard under a car that only drives over it, too.
+    let glide = if wet && !c.airborne && !c.falling { std.f32.max(slide, 0.35 * std.f32.min(effort, 1.0)) } else { 0.0 }
+    d.skid = std.f32.lerp(d.skid, if wet { 0.0 } else { 0.16 * slide }, k)
+    d.slither = std.f32.lerp(d.slither, 0.24 * glide, k)
+    d.slide_rate = std.f32.lerp(d.slide_rate, 0.85 + 0.3 * std.f32.min(effort, 1.2), k)
+}
+
+/// One thud for the hardest solid hit, and one knock for the hardest struck prop.
+priv fn strike(mut d: Director, c: core.CarState, hits: [core.Hit], mut out: Vec<Play>) {
+    let solid: Option<core.Hit> = .None
+    let loose: Option<core.Hit> = .None
+    for h in hits {
+        if h.prop == .None {
+            if h.speed > speed_of(solid) { solid = .Some(h) }
+        } else if h.speed > speed_of(loose) {
+            loose = .Some(h)
+        }
+    }
+    if solid is .Some(h) {
+        if d.thud_rest <= 0.0 {
+            let force = std.f32.clamp(h.speed / CRUISE, 0.15, 1.0)
+            out.push(Play { sound: .Thud, gain: 0.6 * force, rate: 1.15 - 0.3 * force, pan: side_of(c, h.pos) })
+            d.thud_rest = THUD_REST
+        }
+    }
+    if loose is .Some(h) {
+        if d.knock_rest <= 0.0 {
+            let force = std.f32.clamp(h.speed / CRUISE, 0.2, 1.0)
+            let turn = KNOCK_RATES[d.knocks % KNOCK_RATES.len()]
+            let (sound, gain, rate) = match h.prop {
+                .Some(.Tomato) => (Sound.Squish, 0.5f32, turn)
+                .Some(.Olive) => (Sound.Clink, 0.24f32, 0.78 * turn)
+                _ => (Sound.Clink, 0.3f32, turn)
+            }
+            out.push(Play { sound, gain: gain * force, rate, pan: side_of(c, h.pos) })
+            d.knock_rest = KNOCK_REST
+            d.knocks += 1
+        }
+    }
+}
+
+priv fn speed_of(h: Option<core.Hit>) -> f32 {
+    match h {
+        .Some(h) => h.speed
+        .None => 0.0
+    }
+}
+
+/// Where a point is heard from. The camera follows the car, so the car's left is the listener's.
+priv fn side_of(c: core.CarState, p: math.Vec3) -> f32 {
+    let left = core.to_local(core.ground(p), core.ground(c.pos), c.yaw).x
+    std.f32.clamp(-left / PAN_REACH, -1.0, 1.0) * PAN_MOST
+}
+
+/// The sounds of going from the last frame's state to this one's.
+priv fn turn(mut d: Director, c: core.CarState, mut out: Vec<Play>) {
+    let was = d.seen
+    if c.respawned {
+        out.push(once(.Pop, 0.35, 1.0))
+        return
+    }
+    if c.falling {
+        if !was.falling { out.push(once(.Whistle, 0.2, 1.0)) }
+        return
+    }
+    if c.airborne {
+        if c.vel.y - was.vel.y > HOP_KICK { out.push(once(.Hop, 0.26, 1.0)) }
+        return
+    }
+    if was.airborne && was.vel.y < -LAND_HEARD {
+        let force = std.f32.min(-was.vel.y / 9.0, 1.0)
+        out.push(once(.Land, 0.45 * force, 1.1 - 0.2 * force))
+    }
+    let driven = c.surface == .Boost && was.surface != .Boost && c.speed > 0.5
+    if driven && d.whoosh_rest <= 0.0 {
+        out.push(once(.Whoosh, 0.36, 1.0))
+        d.whoosh_rest = WHOOSH_REST
+    }
+}
