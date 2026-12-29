@@ -1,4 +1,4 @@
-/// English text. Grey-box: placeholder cards.
+/// English text.
 namespace content
 
 priv fn title_en(section: u32) -> str {
@@ -13,8 +13,138 @@ priv fn title_en(section: u32) -> str {
 }
 
 priv fn body_en(section: u32) -> str {
-    "This is the ${title_en(section)} card.\n\n- The real text comes later."
+    match section {
+        0 => ABOUT_EN
+        1 => SKILLS_EN
+        2 => EXPERIENCE_EN
+        3 => PROJECTS_EN
+        4 => EDUCATION_EN
+        _ => CONTACT_EN
+    }
 }
+
+const ABOUT_EN: str = r#"# Mehmet Akyer
+
+Senior Frontend Developer
+6 years of experience
+
+Building scalable and delightful frontend experiences.
+
+I build products used by millions with React, Next.js and Vue, backed by micro-frontend architecture."#
+
+const SKILLS_EN: str = r#"# Languages & Frameworks
+
+`TypeScript` `JavaScript (ES6+)` `React` `Next.js (App Router)` `Vue 3` `Vue 2` `Nuxt.js`
+
+# State Management
+
+`Redux` `Redux Toolkit` `TanStack Query` `Zustand` `Pinia` `Vuex`
+
+# Architecture
+
+`Micro-frontend` `Module Federation` `single-spa` `SSR / CSR`
+
+# AI Proficiency
+
+`AI-assisted Development` `Claude Code` `GitHub Copilot` `Cursor` `Prompt Engineering` `Context Engineering` `MCP`
+
+# Styling & Tooling
+
+`TailwindCSS` `SCSS` `Styled Components` `PrimeReact` `PrimeVue` `Ant Design` `Vite` `Webpack` `Rollup` `VoltranJS` `Git` `Agile` `Docker`"#
+
+const EXPERIENCE_EN: str = r#"# Pazarama
+
+Sep 2023 – Present
+Vue · Nuxt · Micro-frontend
+
+Modernised the dormant Vue 2 / Nuxt.js mobile web layer and redesigned the seller applications from the ground up.
+
+- Revived the idle mobile web layer of the Market project built with Vue 2 and Nuxt.js, and developed Market web + mobile web features.
+- Developed and redesigned seller applications using Vue 3 Composition API, Pinia and single-spa-vue.
+
+`Vue 3` `Composition API` `Pinia` `Nuxt.js` `single-spa-vue`
+
+# Hepsiburada
+
+Oct 2020 – Sep 2023
+React · VoltranJS · SSR
+
+Built high-traffic campaign pages with a micro-frontend approach and took an architecture-level role in the team's frontend development.
+
+- Developed and led 19+ campaign micro-frontends with React VoltranJS.
+- Built SSR and CSR pages with React.
+
+`React` `VoltranJS` `SSR / CSR` `Micro-frontend`
+
+# Tesodev
+
+Sep 2020 – Jun 2026
+React · TypeScript · Redux Toolkit
+Outsource · concurrent engagement
+
+Delivered enterprise Vue/React applications for clients through an outsourcing company, in parallel with roles at other companies.
+
+- Developed enterprise React applications with TypeScript and Redux Toolkit.
+
+`React` `TypeScript` `Redux Toolkit`"#
+
+const PROJECTS_EN: str = r#"# Pazarama Market Web / Mobile Web
+
+Contributed to the development of the Pazarama Market project.
+
+`Vue 2` `Nuxt.js` `Responsive`
+
+# CRM System
+
+Pazarama
+Built a CRM system from scratch with Vue 3 Composition API and Pinia.
+
+`Vue 3` `Composition API` `Pinia`
+
+# Seller Platform — Micro-frontend
+
+Pazarama
+Migrated the Seller Platform to an independently deployable micro-frontend architecture.
+
+`single-spa-vue` `Micro-frontend` `Vue 3`
+
+# Shared Component Library
+
+Hepsiburada
+Developed reusable datatable, pagination and webview bottom sheet components.
+
+`React` `TypeScript` `Design System`
+
+# SSR Campaign Pages
+
+Hepsiburada
+Improved SEO and performance with server-side rendered campaign pages.
+
+`React` `SSR` `SEO` `Web Vitals`
+
+# Module Federation POC
+
+Investigated how React, Vue and Svelte micro-frontends can interoperate through Module Federation.
+
+`Module Federation` `React` `Vue` `Svelte`"#
+
+const EDUCATION_EN: str = r#"# Aksaray Üniversitesi
+
+Bachelor's Degree
+Hydrogeological Engineering
+2012 – 2016
+
+# Certificates
+
+- Comprehensive Web Development with C# (110 hours)
+- Algorithm Design
+- Advanced JavaScript Concepts (2023)"#
+
+const CONTACT_EN: str = r#"Reach out for a new product, an architecture overhaul, or simply a chat.
+
+- Email: [mehmetakyer006@gmail.com](mailto:mehmetakyer006@gmail.com)
+- GitHub: [github.com/memo1093](https://github.com/memo1093)
+- LinkedIn: [linkedin.com/in/mehmet-akyer](https://linkedin.com/in/mehmet-akyer)"#
 
 priv fn ui_en(key: UiKey) -> str {
     match key {
@@ -30,5 +160,11 @@ priv fn ui_en(key: UiKey) -> str {
         .Reload => "Reload"
         .ToastFound => "Found a dish!"
         .ToastAll => "You found all six!"
+        .SiteName => "Breakfast Table"
+        .SwitchLanguage => "Switch language"
+        .HideCard => "Hide card"
+        .Gas => "Gas"
+        .Brake => "Brake"
+        .Unsupported => "This browser can't run the game. All of its text is below."
     }
 }

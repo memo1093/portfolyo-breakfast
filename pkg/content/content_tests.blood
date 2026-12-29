@@ -10,6 +10,36 @@ test "every card and interface text exists in both languages" {
     }
 }
 
+test "every section has its own text, and the languages differ" {
+    for a in 0..core.SECTION_COUNT {
+        assert card_title(a, LANG_TR) != card_title(a, LANG_EN)
+        assert card_body(a, LANG_TR) != card_body(a, LANG_EN)
+        for b in 0..a {
+            for lang in [LANG_TR, LANG_EN] {
+                assert card_title(a, lang) != card_title(b, lang)
+                assert card_body(a, lang) != card_body(b, lang)
+            }
+        }
+    }
+}
+
+test "no interface key is listed twice" {
+    for a in 0..UI_KEYS.len() {
+        for b in 0..a { assert UI_KEYS[a] != UI_KEYS[b] }
+    }
+}
+
 test "Turkish letters survive" {
+    assert card_title(0, LANG_TR) == "Hakkımda"
+    assert card_title(4, LANG_TR) == "Eğitim"
     assert card_title(5, LANG_TR) == "İletişim"
+    assert ui_text(.CloseList, LANG_TR) == "Masaya dön"
+}
+
+test "the source files have Unix line ends" {
+    for lang in [LANG_TR, LANG_EN] {
+        for section in 0..core.SECTION_COUNT {
+            for byte in std.bytes.of_str(card_body(section, lang)).view_of() { assert byte != 13 }
+        }
+    }
 }

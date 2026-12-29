@@ -1,4 +1,4 @@
-/// Turkish text. Grey-box: placeholder cards.
+/// Turkish text.
 namespace content
 
 priv fn title_tr(section: u32) -> str {
@@ -13,8 +13,138 @@ priv fn title_tr(section: u32) -> str {
 }
 
 priv fn body_tr(section: u32) -> str {
-    "Bu, ${title_tr(section)} kartı.\n\n- Asıl metin sonra gelecek."
+    match section {
+        0 => ABOUT_TR
+        1 => SKILLS_TR
+        2 => EXPERIENCE_TR
+        3 => PROJECTS_TR
+        4 => EDUCATION_TR
+        _ => CONTACT_TR
+    }
 }
+
+const ABOUT_TR: str = r#"# Mehmet Akyer
+
+Kıdemli Ön Uç Geliştiricisi
+6 yıllık tecrübe
+
+Ölçeklenebilir ve keyifli ön uç deneyimleri inşa etmek.
+
+React, Next.js ve Vue ekosisteminde, mikro-ön uç mimarileriyle milyonlarca kullanıcıya ulaşan ürünler geliştiriyorum."#
+
+const SKILLS_TR: str = r#"# Diller & Çatılar
+
+`TypeScript` `JavaScript (ES6+)` `React` `Next.js (App Router)` `Vue 3` `Vue 2` `Nuxt.js`
+
+# Durum Yönetimi
+
+`Redux` `Redux Toolkit` `TanStack Query` `Zustand` `Pinia` `Vuex`
+
+# Mimari
+
+`Micro-frontend` `Module Federation` `single-spa` `SSR / CSR`
+
+# Yapay Zekâ Kullanımı
+
+`AI-assisted Development` `Claude Code` `GitHub Copilot` `Cursor` `Prompt Engineering` `Context Engineering` `MCP`
+
+# Stil & Araçlar
+
+`TailwindCSS` `SCSS` `Styled Components` `PrimeReact` `PrimeVue` `Ant Design` `Vite` `Webpack` `Rollup` `VoltranJS` `Git` `Agile` `Docker`"#
+
+const EXPERIENCE_TR: str = r#"# Pazarama
+
+Eylül 2023 – Halen
+Vue · Nuxt · Mikro-ön uç
+
+Vue 2 ve Nuxt.js ile geliştirilmiş mobil web tarafı modernize edilerek yeniden canlandırıldı; satıcı uygulamaları sıfırdan tasarlandı.
+
+- Vue 2 ve Nuxt.js tabanlı Market projesinin mobil web tarafındaki atıl yapının giderilmesi, Market web + mobilweb geliştirmeleri.
+- Vue 3 Composition API, Pinia ve single-spa-vue ile satıcı uygulamalarının geliştirilmesi ve yeniden tasarlanması.
+
+`Vue 3` `Composition API` `Pinia` `Nuxt.js` `single-spa-vue`
+
+# Hepsiburada
+
+Ekim 2020 – Eylül 2023
+React · VoltranJS · SSR
+
+Yüksek trafikli kampanya sayfalarını mikro-ön uç yaklaşımıyla geliştirdi ve ekipteki ön uç geliştirmelerinde mimari düzeyde rol aldı.
+
+- React VoltranJS ile 19'dan fazla kampanya mikro-ön ucunun geliştirilmesi ve liderliği.
+- React ile SSR ve CSR sayfalarının geliştirilmesi.
+
+`React` `VoltranJS` `SSR / CSR` `Micro-frontend`
+
+# Tesodev
+
+Eylül 2020 – Haziran 2026
+React · TypeScript · Redux Toolkit
+Outsource · eş zamanlı hizmet
+
+Outsource bir yazılım şirketi olarak kurumsal müşteriler için Vue/React uygulamaları geliştirdi; bu süreç diğer şirketlerdeki görevlerle eş zamanlı yürüdü.
+
+- TypeScript ve Redux Toolkit kullanılarak kurumsal React uygulamalarının geliştirilmesi.
+
+`React` `TypeScript` `Redux Toolkit`"#
+
+const PROJECTS_TR: str = r#"# Pazarama Market Web / Mobilweb
+
+Pazarama Market projesinin geliştirilmesine katkıda bulunuldu.
+
+`Vue 2` `Nuxt.js` `Responsive`
+
+# CRM Sistemi
+
+Pazarama
+Vue 3 Composition API ve Pinia ile sıfırdan bir CRM sistemi oluşturuldu.
+
+`Vue 3` `Composition API` `Pinia`
+
+# Satıcı Platformu — Mikro-ön uç
+
+Pazarama
+Satıcı Platformu, bağımsız dağıtılabilen bir mikro-ön uç yapısına taşındı.
+
+`single-spa-vue` `Micro-frontend` `Vue 3`
+
+# Ortak Bileşen Kütüphanesi
+
+Hepsiburada
+Yeniden kullanılabilir datatable, pagination ve webview bottomsheet bileşenleri geliştirildi.
+
+`React` `TypeScript` `Design System`
+
+# SSR Kampanya Sayfaları
+
+Hepsiburada
+Sunucu tarafı render edilen kampanya sayfalarıyla SEO ve performans iyileştirildi.
+
+`React` `SSR` `SEO` `Web Vitals`
+
+# Module Federation POC
+
+React, Vue ve Svelte mikro-ön uçlarının Module Federation ile birlikte çalışabilirliği incelendi.
+
+`Module Federation` `React` `Vue` `Svelte`"#
+
+const EDUCATION_TR: str = r#"# Aksaray Üniversitesi
+
+Lisans
+Hidrojeoloji Mühendisliği
+2012 – 2016
+
+# Sertifikalar
+
+- C# Kapsamlı Web Geliştirme (110 saat)
+- Algoritma Tasarımı
+- JavaScript İleri Düzey Kavramlar (2023)"#
+
+const CONTACT_TR: str = r#"Yeni bir ürün, bir mimari dönüşüm ya da sadece bir sohbet için iletişime geçebilirsin.
+
+- E-posta: [mehmetakyer006@gmail.com](mailto:mehmetakyer006@gmail.com)
+- GitHub: [github.com/memo1093](https://github.com/memo1093)
+- LinkedIn: [linkedin.com/in/mehmet-akyer](https://linkedin.com/in/mehmet-akyer)"#
 
 priv fn ui_tr(key: UiKey) -> str {
     match key {
@@ -30,5 +160,11 @@ priv fn ui_tr(key: UiKey) -> str {
         .Reload => "Yeniden yükle"
         .ToastFound => "Bir tabak buldun!"
         .ToastAll => "Altısını da buldun!"
+        .SiteName => "Kahvaltı Masası"
+        .SwitchLanguage => "Dili değiştir"
+        .HideCard => "Kartı gizle"
+        .Gas => "Gaz"
+        .Brake => "Fren"
+        .Unsupported => "Bu tarayıcı oyunu çalıştıramıyor. Oyundaki tüm yazılar aşağıda."
     }
 }

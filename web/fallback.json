@@ -1,0 +1,98 @@
+{
+ "tr": {
+  "ui": [
+   "keşfedildi",
+   "Liste olarak oku",
+   "Masaya dön",
+   "Sıfırla",
+   "Yeni masa",
+   "WASD veya ok tuşlarıyla sür. R seni geri koyar.",
+   "Solda direksiyon, sağda gaz ve fren.",
+   "Oynamak için telefonunu yan çevir.",
+   "Oyun durdu. Anlatacağı her şey aşağıda.",
+   "Yeniden yükle",
+   "Bir tabak buldun!",
+   "Altısını da buldun!",
+   "Kahvaltı Masası",
+   "Dili değiştir",
+   "Kartı gizle",
+   "Gaz",
+   "Fren",
+   "Bu tarayıcı oyunu çalıştıramıyor. Oyundaki tüm yazılar aşağıda."
+  ],
+  "cards": [
+   {
+    "title": "Hakkımda",
+    "body": "# Mehmet Akyer\n\nKıdemli Ön Uç Geliştiricisi\n6 yıllık tecrübe\n\nÖlçeklenebilir ve keyifli ön uç deneyimleri inşa etmek.\n\nReact, Next.js ve Vue ekosisteminde, mikro-ön uç mimarileriyle milyonlarca kullanıcıya ulaşan ürünler geliştiriyorum."
+   },
+   {
+    "title": "Yetenekler",
+    "body": "# Diller & Çatılar\n\n`TypeScript` `JavaScript (ES6+)` `React` `Next.js (App Router)` `Vue 3` `Vue 2` `Nuxt.js`\n\n# Durum Yönetimi\n\n`Redux` `Redux Toolkit` `TanStack Query` `Zustand` `Pinia` `Vuex`\n\n# Mimari\n\n`Micro-frontend` `Module Federation` `single-spa` `SSR / CSR`\n\n# Yapay Zekâ Kullanımı\n\n`AI-assisted Development` `Claude Code` `GitHub Copilot` `Cursor` `Prompt Engineering` `Context Engineering` `MCP`\n\n# Stil & Araçlar\n\n`TailwindCSS` `SCSS` `Styled Components` `PrimeReact` `PrimeVue` `Ant Design` `Vite` `Webpack` `Rollup` `VoltranJS` `Git` `Agile` `Docker`"
+   },
+   {
+    "title": "Deneyim",
+    "body": "# Pazarama\n\nEylül 2023 – Halen\nVue · Nuxt · Mikro-ön uç\n\nVue 2 ve Nuxt.js ile geliştirilmiş mobil web tarafı modernize edilerek yeniden canlandırıldı; satıcı uygulamaları sıfırdan tasarlandı.\n\n- Vue 2 ve Nuxt.js tabanlı Market projesinin mobil web tarafındaki atıl yapının giderilmesi, Market web + mobilweb geliştirmeleri.\n- Vue 3 Composition API, Pinia ve single-spa-vue ile satıcı uygulamalarının geliştirilmesi ve yeniden tasarlanması.\n\n`Vue 3` `Composition API` `Pinia` `Nuxt.js` `single-spa-vue`\n\n# Hepsiburada\n\nEkim 2020 – Eylül 2023\nReact · VoltranJS · SSR\n\nYüksek trafikli kampanya sayfalarını mikro-ön uç yaklaşımıyla geliştirdi ve ekipteki ön uç geliştirmelerinde mimari düzeyde rol aldı.\n\n- React VoltranJS ile 19'dan fazla kampanya mikro-ön ucunun geliştirilmesi ve liderliği.\n- React ile SSR ve CSR sayfalarının geliştirilmesi.\n\n`React` `VoltranJS` `SSR / CSR` `Micro-frontend`\n\n# Tesodev\n\nEylül 2020 – Haziran 2026\nReact · TypeScript · Redux Toolkit\nOutsource · eş zamanlı hizmet\n\nOutsource bir yazılım şirketi olarak kurumsal müşteriler için Vue/React uygulamaları geliştirdi; bu süreç diğer şirketlerdeki görevlerle eş zamanlı yürüdü.\n\n- TypeScript ve Redux Toolkit kullanılarak kurumsal React uygulamalarının geliştirilmesi.\n\n`React` `TypeScript` `Redux Toolkit`"
+   },
+   {
+    "title": "Projeler",
+    "body": "# Pazarama Market Web / Mobilweb\n\nPazarama Market projesinin geliştirilmesine katkıda bulunuldu.\n\n`Vue 2` `Nuxt.js` `Responsive`\n\n# CRM Sistemi\n\nPazarama\nVue 3 Composition API ve Pinia ile sıfırdan bir CRM sistemi oluşturuldu.\n\n`Vue 3` `Composition API` `Pinia`\n\n# Satıcı Platformu — Mikro-ön uç\n\nPazarama\nSatıcı Platformu, bağımsız dağıtılabilen bir mikro-ön uç yapısına taşındı.\n\n`single-spa-vue` `Micro-frontend` `Vue 3`\n\n# Ortak Bileşen Kütüphanesi\n\nHepsiburada\nYeniden kullanılabilir datatable, pagination ve webview bottomsheet bileşenleri geliştirildi.\n\n`React` `TypeScript` `Design System`\n\n# SSR Kampanya Sayfaları\n\nHepsiburada\nSunucu tarafı render edilen kampanya sayfalarıyla SEO ve performans iyileştirildi.\n\n`React` `SSR` `SEO` `Web Vitals`\n\n# Module Federation POC\n\nReact, Vue ve Svelte mikro-ön uçlarının Module Federation ile birlikte çalışabilirliği incelendi.\n\n`Module Federation` `React` `Vue` `Svelte`"
+   },
+   {
+    "title": "Eğitim",
+    "body": "# Aksaray Üniversitesi\n\nLisans\nHidrojeoloji Mühendisliği\n2012 – 2016\n\n# Sertifikalar\n\n- C# Kapsamlı Web Geliştirme (110 saat)\n- Algoritma Tasarımı\n- JavaScript İleri Düzey Kavramlar (2023)"
+   },
+   {
+    "title": "İletişim",
+    "body": "Yeni bir ürün, bir mimari dönüşüm ya da sadece bir sohbet için iletişime geçebilirsin.\n\n- E-posta: [mehmetakyer006@gmail.com](mailto:mehmetakyer006@gmail.com)\n- GitHub: [github.com/memo1093](https://github.com/memo1093)\n- LinkedIn: [linkedin.com/in/mehmet-akyer](https://linkedin.com/in/mehmet-akyer)"
+   }
+  ]
+ },
+ "en": {
+  "ui": [
+   "discovered",
+   "Read as list",
+   "Back to the table",
+   "Reset",
+   "New table",
+   "Drive with WASD or the arrow keys. R puts you back.",
+   "Steer on the left, gas and brake on the right.",
+   "Turn your phone sideways to play.",
+   "The game stopped. Everything it had to say is below.",
+   "Reload",
+   "Found a dish!",
+   "You found all six!",
+   "Breakfast Table",
+   "Switch language",
+   "Hide card",
+   "Gas",
+   "Brake",
+   "This browser can't run the game. All of its text is below."
+  ],
+  "cards": [
+   {
+    "title": "About",
+    "body": "# Mehmet Akyer\n\nSenior Frontend Developer\n6 years of experience\n\nBuilding scalable and delightful frontend experiences.\n\nI build products used by millions with React, Next.js and Vue, backed by micro-frontend architecture."
+   },
+   {
+    "title": "Skills",
+    "body": "# Languages & Frameworks\n\n`TypeScript` `JavaScript (ES6+)` `React` `Next.js (App Router)` `Vue 3` `Vue 2` `Nuxt.js`\n\n# State Management\n\n`Redux` `Redux Toolkit` `TanStack Query` `Zustand` `Pinia` `Vuex`\n\n# Architecture\n\n`Micro-frontend` `Module Federation` `single-spa` `SSR / CSR`\n\n# AI Proficiency\n\n`AI-assisted Development` `Claude Code` `GitHub Copilot` `Cursor` `Prompt Engineering` `Context Engineering` `MCP`\n\n# Styling & Tooling\n\n`TailwindCSS` `SCSS` `Styled Components` `PrimeReact` `PrimeVue` `Ant Design` `Vite` `Webpack` `Rollup` `VoltranJS` `Git` `Agile` `Docker`"
+   },
+   {
+    "title": "Experience",
+    "body": "# Pazarama\n\nSep 2023 – Present\nVue · Nuxt · Micro-frontend\n\nModernised the dormant Vue 2 / Nuxt.js mobile web layer and redesigned the seller applications from the ground up.\n\n- Revived the idle mobile web layer of the Market project built with Vue 2 and Nuxt.js, and developed Market web + mobile web features.\n- Developed and redesigned seller applications using Vue 3 Composition API, Pinia and single-spa-vue.\n\n`Vue 3` `Composition API` `Pinia` `Nuxt.js` `single-spa-vue`\n\n# Hepsiburada\n\nOct 2020 – Sep 2023\nReact · VoltranJS · SSR\n\nBuilt high-traffic campaign pages with a micro-frontend approach and took an architecture-level role in the team's frontend development.\n\n- Developed and led 19+ campaign micro-frontends with React VoltranJS.\n- Built SSR and CSR pages with React.\n\n`React` `VoltranJS` `SSR / CSR` `Micro-frontend`\n\n# Tesodev\n\nSep 2020 – Jun 2026\nReact · TypeScript · Redux Toolkit\nOutsource · concurrent engagement\n\nDelivered enterprise Vue/React applications for clients through an outsourcing company, in parallel with roles at other companies.\n\n- Developed enterprise React applications with TypeScript and Redux Toolkit.\n\n`React` `TypeScript` `Redux Toolkit`"
+   },
+   {
+    "title": "Projects",
+    "body": "# Pazarama Market Web / Mobile Web\n\nContributed to the development of the Pazarama Market project.\n\n`Vue 2` `Nuxt.js` `Responsive`\n\n# CRM System\n\nPazarama\nBuilt a CRM system from scratch with Vue 3 Composition API and Pinia.\n\n`Vue 3` `Composition API` `Pinia`\n\n# Seller Platform — Micro-frontend\n\nPazarama\nMigrated the Seller Platform to an independently deployable micro-frontend architecture.\n\n`single-spa-vue` `Micro-frontend` `Vue 3`\n\n# Shared Component Library\n\nHepsiburada\nDeveloped reusable datatable, pagination and webview bottom sheet components.\n\n`React` `TypeScript` `Design System`\n\n# SSR Campaign Pages\n\nHepsiburada\nImproved SEO and performance with server-side rendered campaign pages.\n\n`React` `SSR` `SEO` `Web Vitals`\n\n# Module Federation POC\n\nInvestigated how React, Vue and Svelte micro-frontends can interoperate through Module Federation.\n\n`Module Federation` `React` `Vue` `Svelte`"
+   },
+   {
+    "title": "Education",
+    "body": "# Aksaray Üniversitesi\n\nBachelor's Degree\nHydrogeological Engineering\n2012 – 2016\n\n# Certificates\n\n- Comprehensive Web Development with C# (110 hours)\n- Algorithm Design\n- Advanced JavaScript Concepts (2023)"
+   },
+   {
+    "title": "Contact",
+    "body": "Reach out for a new product, an architecture overhaul, or simply a chat.\n\n- Email: [mehmetakyer006@gmail.com](mailto:mehmetakyer006@gmail.com)\n- GitHub: [github.com/memo1093](https://github.com/memo1093)\n- LinkedIn: [linkedin.com/in/mehmet-akyer](https://linkedin.com/in/mehmet-akyer)"
+   }
+  ]
+ }
+}

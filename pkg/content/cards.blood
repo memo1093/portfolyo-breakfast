@@ -1,7 +1,13 @@
 /// Portfolio text and interface text. `lang` 0 is Turkish, anything else is English.
 ///
-/// Card bodies use a small markup: `# heading`, `- bullet`, `[label](url)`, `` `tag` ``, and a
-/// blank line between paragraphs.
+/// Card bodies use a small markup, one block per line:
+/// - `# heading`
+/// - `- bullet`
+/// - anything else is a paragraph; lines that follow each other share it, a blank line ends it.
+///
+/// Bullets and paragraphs may hold `[label](url)` links, with `https:` or `mailto:` addresses, and
+/// `` `tag` `` chips. The text comes from the owner's portfolio site; `web/fallback.json` is a copy
+/// of it for browsers that can't run the game (`node tests/page.mjs --update` after a build).
 namespace content
 
 pub const LANG_TR: u32 = 0
@@ -30,12 +36,19 @@ pub enum UiKey {
     Reload
     ToastFound
     ToastAll
+    SiteName
+    SwitchLanguage
+    HideCard
+    Gas
+    Brake
+    Unsupported
 }
 
 /// Every key, in the order the host numbers them. `app` sends them all, so a new key needs no change there.
-pub const UI_KEYS: [UiKey; 12] = [
+pub const UI_KEYS: [UiKey; 18] = [
     .Discovered, .ReadAsList, .CloseList, .Reset, .NewTable, .HintKeys, .HintTouch, .RotatePhone,
-    .Crashed, .Reload, .ToastFound, .ToastAll,
+    .Crashed, .Reload, .ToastFound, .ToastAll, .SiteName, .SwitchLanguage, .HideCard, .Gas, .Brake,
+    .Unsupported,
 ]
 
 pub fn ui_text(key: UiKey, lang: u32) -> str {
