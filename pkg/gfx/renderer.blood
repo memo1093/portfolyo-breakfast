@@ -1,5 +1,5 @@
 /// The renderer. A frame runs these passes: shadow map, the scene mirrored into a texture, solid
-/// things, flowing surfaces, the room behind them, reflecting pools, blob shadows, glass,
+/// things and drinks, flowing surfaces, the room behind them, reflecting pools, blob shadows, glass,
 /// particles, vignette. `Quality.Low` leaves out the first two.
 namespace gfx
 
@@ -33,6 +33,7 @@ pub struct Renderer {
     priv flow: SceneProgram
     priv pool: SceneProgram
     priv glass: SceneProgram
+    priv contents: SceneProgram
     priv room: SceneProgram
     priv blob: SceneProgram
     priv particle: SceneProgram
@@ -55,6 +56,7 @@ priv struct HighQuality {
     shadow_map: u32
     mirrored_solid: SceneProgram
     mirrored_glass: SceneProgram
+    mirrored_contents: SceneProgram
     mirror: Target
 }
 
@@ -70,6 +72,7 @@ pub fn Renderer.new(quality: core.Quality) -> Renderer needs { host.Gl } {
         flow: scene_program(MESH_VS, fragment(shadows, FLOW_FS))
         pool: scene_program(MESH_VS, fragment(reflect, POOL_FS))
         glass: scene_program(MESH_VS, fragment(GLASS, SOLID_FS))
+        contents: scene_program(MESH_VS, fragment("${shadows}${CONTENTS}", SOLID_FS))
         room: scene_program(SCREEN_VS, fragment("", ROOM_FS))
         blob: scene_program(BLOB_VS, fragment("", BLOB_FS))
         particle: scene_program(PARTICLE_VS, fragment("", PARTICLE_FS))
@@ -89,6 +92,7 @@ priv fn new_high() -> HighQuality needs { host.Gl } {
         shadow_map
         mirrored_solid: scene_program(MESH_VS, fragment("${SHADOWS}${CLIP}", SOLID_FS))
         mirrored_glass: scene_program(MESH_VS, fragment("${CLIP}${GLASS}", SOLID_FS))
+        mirrored_contents: scene_program(MESH_VS, fragment("${SHADOWS}${CLIP}${CONTENTS}", SOLID_FS))
         mirror: new_target(1, 1)
     }
 }
@@ -96,7 +100,7 @@ priv fn new_high() -> HighQuality needs { host.Gl } {
 /// Deletes every WebGL object the renderer made.
 pub fn Renderer.destroy(move r: Renderer) needs { host.Gl } {
     for m in r.meshes { delete_mesh(m) }
-    for p in [r.solid, r.flow, r.pool, r.glass, r.room, r.blob, r.particle, r.vignette] {
+    for p in [r.solid, r.flow, r.pool, r.glass, r.contents, r.room, r.blob, r.particle, r.vignette] {
         host.Gl.delete_program(p.program)
     }
     for b in [r.blobs, r.particles] {
@@ -104,7 +108,7 @@ pub fn Renderer.destroy(move r: Renderer) needs { host.Gl } {
         host.Gl.delete_buffer(b.buffer)
     }
     if r.high is .Some(h) {
-        for p in [h.shadow_program, h.mirrored_solid, h.mirrored_glass] { host.Gl.delete_program(p.program) }
+        for p in [h.shadow_program, h.mirrored_solid, h.mirrored_glass, h.mirrored_contents] { host.Gl.delete_program(p.program) }
         host.Gl.delete_framebuffer(h.shadow_framebuffer)
         host.Gl.delete_texture(h.shadow_map)
         delete_target(h.mirror)
@@ -155,6 +159,7 @@ pub fn Renderer.render(mut r: Renderer, f: Frame) needs { host.Gl } {
     host.Gl.enable(host.gl.CULL_FACE)
     host.Gl.cull_face(host.gl.BACK)
     draw_pass(r, r.solid, .Solid, f, f.camera, shadow)
+    draw_pass(r, r.contents, .Glass, f, f.camera, shadow)
     draw_pass(r, r.flow, .Flow, f, f.camera, shadow)
     draw_room(r, f, f.camera)
     draw_pass(r, r.pool, .Pool, f, f.camera, shadow)
@@ -206,6 +211,7 @@ priv fn draw_mirrored(r: Renderer, h: HighQuality, f: Frame, shadow: math.Mat4) 
     host.Gl.front_face(host.gl.CW)
     use(h.mirrored_solid, f, f.mirror_camera, shadow)
     for item in f.items { if casts_shadow(item.material) { draw_item(r, h.mirrored_solid, item) } }
+    draw_pass(r, h.mirrored_contents, .Glass, f, f.mirror_camera, shadow)
     host.Gl.front_face(host.gl.CCW)
     draw_room(r, f, f.mirror_camera)
 
@@ -243,7 +249,7 @@ priv fn draw_item(r: Renderer, p: SceneProgram, item: core.DrawItem) needs { hos
     set_matrix(p.model, item.model)
     host.Gl.uniform3f(p.tint, item.tint.x, item.tint.y, item.tint.z)
     host.Gl.uniform1i(p.material, item.material.index().to_i32())
-    host.Gl.uniform1f(p.gloss, if item.material == .Glossy { 1.0 } else { 0.0 })
+    host.Gl.uniform1f(p.gloss, if item.material is .Glossy | .Glass { 1.0 } else { 0.0 })
     host.Gl.uniform1f(p.cloth, if item.material == .Cloth { 1.0 } else { 0.0 })
     host.Gl.bind_vertex_array(r.meshes[slot].array)
     host.Gl.draw_elements(host.gl.TRIANGLES, r.meshes[slot].count, host.gl.UNSIGNED_INT, 0)

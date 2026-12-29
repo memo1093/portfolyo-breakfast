@@ -8,10 +8,12 @@ namespace gfx
 /// Switches, each a line for the top of a shader.
 ///
 /// `SHADOWS`: sample the shadow map. `CLIP`: drop what lies below `u_clip_y`. `GLASS`: see-through.
+/// `CONTENTS`: only what is inside a glass.
 /// `REFLECT`: sample the mirrored scene.
 const SHADOWS: str = "#define SHADOWS\n"
 const CLIP: str = "#define CLIP\n"
 const GLASS: str = "#define GLASS\n"
+const CONTENTS: str = "#define CONTENTS\n"
 const REFLECT: str = "#define REFLECT\n"
 
 priv fn vertex(body: str) -> str { "#version 300 es\nprecision highp float;\n${body}" }
@@ -132,7 +134,8 @@ vec3 haze(vec3 c, vec3 to_eye) {
 }
 "#
 
-/// `Matte`, `Glossy`, `Cloth`, and with `GLASS` also `Glass`.
+/// `Matte`, `Glossy`, `Cloth`, and with `GLASS` or `CONTENTS` the two halves of `Glass`: a glass
+/// mesh holds its drink too, told apart by colour. Glass is near white, the drink is not.
 const SOLID_FS: str = r#"
 in vec3 v_world;
 in vec3 v_normal;
@@ -146,6 +149,14 @@ out vec4 o_color;
 void main() {
 #ifdef CLIP
     if (v_world.y < u_clip_y) discard;
+#endif
+#if defined(GLASS) || defined(CONTENTS)
+    float colorful = max(v_color.r, max(v_color.g, v_color.b)) - min(v_color.r, min(v_color.g, v_color.b));
+#ifdef CONTENTS
+    if (colorful < 0.32) discard;
+#else
+    if (colorful >= 0.32) discard;
+#endif
 #endif
     vec3 to_eye = u_eye - v_world;
     vec3 v = normalize(to_eye);
