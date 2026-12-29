@@ -1,4 +1,10 @@
 /// Mesh building. Triangles wind counter-clockwise seen from outside.
+///
+/// Shapes append to a `MeshBuilder`. To change only the newest ones, take a `mark` first:
+///
+///     let from = b.mark()
+///     b.torus(...)
+///     b.transform(from, math.Mat4.from_rotation_x(std.f32.HALF_PI))
 namespace mesh
 
 pub struct MeshBuilder {
@@ -13,8 +19,83 @@ pub fn MeshBuilder.finish(move b: MeshBuilder) -> core.MeshData {
     core.MeshData { verts, indices }
 }
 
+/// A place in the build. Everything added later is "after" it; 0 is before everything.
+pub fn MeshBuilder.mark(b: MeshBuilder) -> u32 { next_index(b) }
+
+/// Moves, turns, stretches or mirrors everything after the mark.
+pub fn MeshBuilder.transform(mut b: MeshBuilder, from: u32, m: math.Mat4) {
+    let linear = math.Mat3.from_mat4(m)
+    let normals = linear.try_inverse() ?? linear
+    normals = normals.transpose()
+    for v in from..next_index(b) {
+        let i = offset(v)
+        let p = m.transform_point3(vec3_at(b, i))
+        let n = normals.mul_vec3(vec3_at(b, i + 3)).normalize_or_zero()
+        set_vec3(mut b, i, p)
+        set_vec3(mut b, i + 3, n)
+    }
+    if linear.determinant() >= 0.0 { return }
+    for t in 0..b.indices.len() / 3 {
+        let j = b.indices[t * 3 + 1]
+        if j >= from {
+            b.indices[t * 3 + 1] = b.indices[t * 3 + 2]
+            b.indices[t * 3 + 2] = j
+        }
+    }
+}
+
+pub fn MeshBuilder.merge(mut b: MeshBuilder, part: core.MeshData) {
+    let base = next_index(b)
+    for f in part.verts { b.verts.push(f) }
+    for i in part.indices { b.indices.push(base + i) }
+}
+
+/// Multiplies the colours of everything after the mark.
+pub fn MeshBuilder.tint(mut b: MeshBuilder, from: u32, color: math.Vec3) {
+    b.paint(from) { _, c => c.mul(color) }
+}
+
+/// Recolours each vertex after the mark from its position and its colour.
+pub fn MeshBuilder.paint(mut b: MeshBuilder, from: u32, color_at: (math.Vec3, math.Vec3) -> math.Vec3) {
+    for v in from..next_index(b) {
+        let i = offset(v)
+        let c = color_at(vec3_at(b, i), vec3_at(b, i + 8))
+        set_vec3(mut b, i + 8, c)
+    }
+}
+
+/// Lays UVs flat over everything after the mark, 0 to 1 over the rectangle that bounds it: u runs
+/// from +x to -x and v along +z, as on a ribbon that leads along +z.
+pub fn MeshBuilder.flow_uv(mut b: MeshBuilder, from: u32) {
+    let end = next_index(b)
+    if from >= end { return }
+    let lo = vec3_at(b, offset(from))
+    let hi = lo
+    for v in from..end {
+        lo = lo.min(vec3_at(b, offset(v)))
+        hi = hi.max(vec3_at(b, offset(v)))
+    }
+    let size = hi.sub(lo).max(math.Vec3.splat(0.0001))
+    for v in from..end {
+        let i = offset(v)
+        b.verts[i + 6] = (hi.x - b.verts[i]) / size.x
+        b.verts[i + 7] = (b.verts[i + 2] - lo.z) / size.z
+    }
+}
+
 /// The index the next vertex gets.
 priv fn next_index(b: MeshBuilder) -> u32 { (b.verts.len() / core.VERTEX_FLOATS).to_u32() }
+
+/// Where a vertex starts in `verts`: position, then normal at 3, uv at 6 and colour at 8.
+priv fn offset(vertex: u32) -> u64 { vertex.to_u64() * core.VERTEX_FLOATS }
+
+priv fn vec3_at(b: MeshBuilder, i: u64) -> math.Vec3 { math.Vec3.new(b.verts[i], b.verts[i + 1], b.verts[i + 2]) }
+
+priv fn set_vec3(mut b: MeshBuilder, i: u64, v: math.Vec3) {
+    b.verts[i] = v.x
+    b.verts[i + 1] = v.y
+    b.verts[i + 2] = v.z
+}
 
 priv fn push_vertex(mut b: MeshBuilder, p: math.Vec3, n: math.Vec3, uv: math.Vec2, c: math.Vec3) {
     b.verts.push(p.x)

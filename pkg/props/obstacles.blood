@@ -1,0 +1,173 @@
+/// Things that stand in the car's way.
+namespace props
+
+priv fn salt(mut b: mesh.MeshBuilder) {
+    let r: f32 = 0.9
+    b.lathe(rounded([v3(0.0, 0.0, 0.0), v3(r, 0.0, 0.16), v3(0.68, 1.75, 0.1), v3(0.0, 1.75, 0.0)]), 28, core.WHITE)
+    b.torus(v3(0.0, 0.3, 0.0), 0.83, 0.07, 28, core.SKY)
+    let cap = v3(0.72, 0.8, 0.72)
+    let seat = v3(0.0, 1.78, 0.0)
+    b.torus(v3(0.0, 1.74, 0.0), 0.72, 0.12, 28, core.SKY)
+    b.ellipsoid(seat, cap, 24, core.SKY)
+    holes(mut b, seat, cap)
+    face(mut b, 1.2, 0.75, core.COCOA)
+}
+
+/// Rings of dots on top of an ellipsoid cap.
+priv fn holes(mut b: mesh.MeshBuilder, center: math.Vec3, radii: math.Vec3) {
+    for i in 0..7u32 {
+        let lean = if i == 0 { 0.0 } else { 0.42 }
+        let d = core.forward(i.to_f32() * 1.0472).scale(lean).add(v3(0.0, std.f32.sqrt(1.0 - lean * lean), 0.0))
+        button(mut b, center.add(d.mul(radii)), d.div(radii), 0.07, 0.02, core.COCOA)
+    }
+}
+
+/// A turned wooden mill, so it can't be taken for the salt.
+priv fn pepper(mut b: mesh.MeshBuilder) {
+    let wood = mix(core.COCOA, core.TOAST, 0.3)
+    let belly = soft_profile([v2(0.84, 0.3), v2(0.88, 0.62), v2(0.74, 1.05), v2(0.5, 1.4), v2(0.52, 1.6)], 4)
+    b.lathe(rounded([v3(0.0, 0.0, 0.0), v3(0.88, 0.0, 0.1), v3(0.88, 0.32, 0.1), v3(0.0, 0.32, 0.0)]), 28, core.TOAST)
+    b.lathe(belly, 28, wood)
+    b.torus(v3(0.0, 1.6, 0.0), 0.5, 0.1, 24, core.TOAST)
+    b.ellipsoid(v3(0.0, 1.98, 0.0), v3(0.68, 0.42, 0.68), 24, wood)
+    b.sphere(v3(0.0, 2.45, 0.0), 0.15, 12, core.CORAL)
+    let from = b.mark()
+    face(mut b, 0.0, 0.8, core.CREAM)
+    b.transform(from, placed(v3(0.0, 0.92, 0.0), 0.0, -0.2, 0.0))
+}
+
+/// Orange juice with a straw and a slice of orange. Clear glass is nearly white, contents are not.
+priv fn juice_glass(mut b: mesh.MeshBuilder) {
+    let clear = mix(core.WHITE, core.SKY, 0.15)
+    let juice = mix(core.HONEY, core.CORAL, 0.25)
+    b.lathe([v2(0.94, 2.05), v2(0.0, 2.06)], 28, mix(juice, core.BUTTER, 0.5))
+
+    // Pairs of points close together keep the stripes' edges sharp.
+    let from = b.mark()
+    let straw: Vec<math.Vec3> = []
+    for i in 0..9u32 {
+        straw.push(v3(0.0, i.to_f32() / 9.0 + 0.002, 0.0))
+        straw.push(v3(0.0, (i.to_f32() + 1.0) / 9.0 - 0.002, 0.0))
+    }
+    b.tube(straw, 8, core.WHITE) { _ => 0.09 }
+    b.paint(from) { p, _ => if std.f32.fract(p.y * 4.5) < 0.5 { core.CORAL } else { core.BUTTER } }
+    let lean = math.Mat4.from_cols(math.Vec4.new(1.0, 0.0, 0.0, 0.0), math.Vec4.new(0.7, 2.44, -0.65, 0.0), math.Vec4.new(0.0, 0.0, 1.0, 0.0), math.Vec4.new(-0.3, 0.5, 0.2, 1.0))
+    b.transform(from, lean)
+
+    let slice = b.mark()
+    let disc = rounded([v3(0.0, -0.06, 0.0), v3(0.42, -0.06, 0.03), v3(0.42, 0.06, 0.03), v3(0.0, 0.06, 0.0)])
+    b.lathe(disc, 20, core.HONEY)
+    for side in [-0.065f32, 0.065] {
+        for i in 0..6u32 {
+            let at = core.forward(i.to_f32() * 1.0472).scale(0.2)
+            b.ellipsoid(v3(at.x, side, at.z), v3(0.1, 0.02, 0.1), 6, core.BUTTER)
+        }
+    }
+    b.transform(slice, moved(v3(-0.77, 2.72, 0.2)).mul(math.Mat4.from_rotation_y(-0.3)).mul(math.Mat4.from_rotation_x(std.f32.HALF_PI)))
+
+    // The wall takes the juice's colour as far up as it is full, so it looks right even when opaque.
+    let wall = b.mark()
+    let outside = [
+        v3(0.0, 0.0, 0.0), v3(0.86, 0.0, 0.1), v3(0.878, 0.22, 0.0), v3(0.8792, 0.235, 0.0), v3(1.0166, 2.04, 0.0), v3(1.0175, 2.055, 0.0),
+        v3(1.066, 2.7, 0.04), v3(0.985, 2.7, 0.04), v3(0.935, 2.05, 0.0),
+    ]
+    b.lathe(rounded(outside), 28, clear)
+    b.paint(wall) { p, c => if p.y > 0.23 && p.y < 2.045 { juice } else { c } }
+}
+
+/// A round-bellied honey pot with a bee on its lid.
+priv fn honey_jar(mut b: mesh.MeshBuilder) {
+    b.lathe(soft_profile([v2(0.72, 0.0), v2(1.16, 0.35), v2(1.27, 0.8), v2(1.12, 1.25), v2(0.9, 1.5)], 4), 28, core.HONEY)
+    b.paint(0) { p, c => mix(mix(c, core.TOAST, 0.2), mix(c, core.BUTTER, 0.45), p.y / 1.5) }
+
+    b.lathe(rounded([v3(0.0, 1.45, 0.0), v3(1.02, 1.45, 0.08), v3(1.02, 1.8, 0.12), v3(0.0, 1.88, 0.0)]), 28, core.SKY)
+    b.torus(v3(0.0, 1.47, 0.0), 1.0, 0.08, 28, core.CREAM)
+    for i in 0..4u32 {
+        let out = core.forward(i.to_f32() * 1.7 + 0.75)
+        let end = 0.95 - 0.2 * (i % 2).to_f32()
+        b.tube([out.scale(0.98).add(v3(0.0, 1.42, 0.0)), out.scale(1.13).add(v3(0.0, 1.24, 0.0)), out.scale(1.24).add(v3(0.0, end, 0.0))], 8, mix(core.HONEY, core.BUTTER, 0.55)) { t => 0.08 + 0.05 * t }
+    }
+
+    let label = b.mark()
+    b.ellipsoid(math.Vec3.ZERO, v3(0.55, 0.42, 0.06), 20, core.CREAM)
+    for i in 0..3u32 {
+        let at = i.to_f32() * 2.0944
+        let cell = b.mark()
+        b.lathe([v2(0.15, 0.0), v2(0.13, 0.05), v2(0.0, 0.05)], 6, core.HONEY)
+        b.transform(cell, upright(v3(std.f32.sin(at) * 0.17, std.f32.cos(at) * 0.17, 0.04)))
+    }
+    b.transform(label, moved(v3(0.0, 0.74, 1.19)))
+
+    bee(mut b, v3(0.0, 2.08, 0.05))
+}
+
+priv fn bee(mut b: mesh.MeshBuilder, at: math.Vec3) {
+    let from = b.mark()
+    let body: Vec<math.Vec2> = []
+    for i in 0..=24u32 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() / 24.0 * std.f32.PI)
+        body.push(v2(if i == 24 { 0.0 } else { 0.22 * s }, -0.34 * c))
+    }
+    b.lathe(body, 14, core.BUTTER)
+    b.paint(from) { p, c => if p.y < 0.12 && std.f32.fract(p.y * 5.0 + 0.4) < 0.5 { core.COCOA } else { c } }
+    b.transform(from, math.Mat4.from_rotation_x(std.f32.HALF_PI))
+    for x in [-1.0f32, 1.0] {
+        b.sphere(v3(x * 0.1, 0.06, 0.29), 0.04, 6, core.COCOA)
+        let wing = b.mark()
+        b.ellipsoid(v3(0.0, 0.0, -0.16), v3(0.13, 0.03, 0.19), 8, core.WHITE)
+        b.transform(wing, placed(v3(x * 0.08, 0.19, 0.0), -x * 0.8, 0.25, x * 0.3))
+    }
+    b.transform(from, moved(at))
+}
+
+/// A wooden spoon to drive over: bowl flat at -z, handle rising to a wide end at +z.
+priv fn spoon(mut b: mesh.MeshBuilder) {
+    let wood = mix(core.TOAST, core.HONEY, 0.35)
+    let bowl = rounded([v3(0.0, 0.0, 0.0), v3(0.72, 0.0, 0.1), v3(1.0, 0.2, 0.05), v3(0.9, 0.24, 0.05), v3(0.6, 0.08, 0.2), v3(0.0, 0.05, 0.0)])
+    b.blob(bowl, 36, wood) { a => squircle(a, 1.4, 1.5, 2.3) }
+    b.paint(0) { p, c => if core.ground(p).length() < 1.0 { mix(c, core.CREAM, 0.3) } else { c } }
+    b.transform(0, moved(v3(0.0, 0.0, -2.5)))
+
+    // Built tall and then pressed flat. It narrows to a neck and widens again.
+    let flat: f32 = 0.3
+    let from = b.mark()
+    let path = curve([v3(0.0, 0.17 / flat, -0.95), v3(0.0, 0.24 / flat, -0.2), v3(0.0, 0.42 / flat, 1.4), v3(0.0, 0.7 / flat, 3.38)], 5)
+    b.tube(path, 14, wood) { t => 0.36 + 0.26 * std.f32.smoothstep(0.35, 1.0, t) }
+    b.transform(from, math.Mat4.from_scale(v3(1.0, flat, 1.0)))
+    b.torus(v3(0.0, 0.84, 3.3), 0.3, 0.045, 18, core.CORAL)
+    b.rounded_box(v3(0.0, 0.25, 3.1), v3(0.5, 0.25, 0.4), 0.08, core.WHITE)
+}
+
+/// The grip the fork and the knife share, from z = -4 to about -0.5.
+priv fn grip(mut b: mesh.MeshBuilder, half_width: f32) {
+    let from = b.mark()
+    let flat: f32 = 0.42
+    b.tube([v3(0.0, 0.0, -4.0 + half_width), v3(0.0, 0.0, -2.8), v3(0.0, 0.0, -1.6), v3(0.0, 0.0, -0.7)], 14, core.CORAL) { t => half_width * (1.0 - 0.3 * t) }
+    b.transform(from, moved(v3(0.0, 0.2, 0.0)).mul(math.Mat4.from_scale(v3(1.0, flat, 1.0))))
+    for z in [-3.2f32, -1.3] { button(mut b, v3(0.0, 0.2 + half_width * 0.36, z), math.Vec3.Y, 0.1, 0.04, core.CREAM) }
+}
+
+priv fn fork(mut b: mesh.MeshBuilder) {
+    grip(mut b, 0.44)
+    let steel = core.STEEL
+    b.tube([v3(0.0, 0.2, -0.8), v3(0.0, 0.22, 0.2), v3(0.0, 0.2, 1.1)], 10, steel) { t => 0.13 + 0.05 * t }
+    let head = b.mark()
+    b.blob(rounded([v3(0.0, 0.0, 0.0), v3(1.0, 0.0, 0.1), v3(1.0, 0.2, 0.1), v3(0.0, 0.2, 0.0)]), 28, steel) { a => squircle(a, 0.7, 0.72, 3.0) }
+    b.transform(head, moved(v3(0.0, 0.07, 1.6)))
+    for i in 0..4u32 {
+        let x = (i.to_f32() - 1.5) * 0.375
+        let tine = curve([v3(x, 0.14, 1.8), v3(x, 0.13, 2.9), v3(x, 0.27, 3.9)], 4)
+        b.tube(tine, 8, steel) { t => 0.13 - 0.045 * t }
+    }
+}
+
+priv fn knife(mut b: mesh.MeshBuilder) {
+    grip(mut b, 0.44)
+    b.rounded_box(v3(0.0, 0.2, -0.6), v3(0.36, 0.17, 0.12), 0.08, core.CREAM)
+    let from = b.mark()
+    // One straight back and one curved edge.
+    b.blob(rounded([v3(0.0, -0.09, 0.0), v3(0.93, -0.09, 0.0), v3(1.0, 0.0, 0.02), v3(0.93, 0.09, 0.0), v3(0.0, 0.09, 0.0)]), 40, core.STEEL) { a =>
+        squircle(a, if std.f32.sin(a) > 0.0 { 0.38 } else { 0.5 }, 2.3, 3.2)
+    }
+    b.transform(from, moved(v3(0.0, 0.2, 1.7)))
+}

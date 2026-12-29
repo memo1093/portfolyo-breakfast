@@ -1,0 +1,183 @@
+/// Shapes made by spinning a profile or following a path.
+namespace mesh
+
+/// Neighbouring parts of a profile whose normals have at least this dot product (about 50
+/// degrees apart) are smoothed into each other; sharper corners stay hard.
+const SMOOTH_DOT: f32 = 0.64
+
+/// One direction around the axis, with the outline's reach there and how fast it grows.
+@derive(Copy)
+priv struct Spoke {
+    out: math.Vec3
+    along: math.Vec3
+    reach: f32
+    growth: f32
+}
+
+/// Spins `profile`, points of (radius, height), around the y axis. With the axis on its left, a
+/// profile has the solid on its left too: up the outside, over the rim and down the inside.
+/// Start and end on the axis, or join the ends, for a closed surface. UV x runs around and y
+/// along the profile.
+pub fn MeshBuilder.lathe(mut b: MeshBuilder, profile: [math.Vec2], segments: u32, color: math.Vec3) {
+    b.blob(profile, segments, color) { _ => 1.0 }
+}
+
+/// A lathe whose radius is multiplied by `outline(angle)`; angle 0 is +z and grows towards +x.
+pub fn MeshBuilder.blob(mut b: MeshBuilder, profile: [math.Vec2], segments: u32, color: math.Vec3, outline: f32 -> f32) {
+    let around = std.num.max(segments, 3)
+    let points: Vec<math.Vec2> = []
+    for p in profile {
+        let q = math.Vec2.new(std.f32.max(p.x, 0.0), p.y)
+        if points.len() == 0 || points[points.len() - 1].distance(q) > 0.00001 { points.push(q) }
+    }
+    if points.len() < 2 { return }
+
+    // Twice as many spokes as segments: vertices use the even ones, tips the ones between.
+    let spokes: Vec<Spoke> = []
+    for i in 0..around * 2 {
+        let angle = i.to_f32() / around.to_f32() * std.f32.PI
+        let out = core.forward(angle)
+        spokes.push(Spoke {
+            out
+            along: math.Vec3.new(out.z, 0.0, -out.x)
+            reach: outline(angle)
+            growth: (outline(angle + 0.01) - outline(angle - 0.01)) / 0.02
+        })
+    }
+
+    let last = points.len() - 1
+    let joined = points[0].distance(points[last]) < 0.00001
+    let total: f32 = 0.0
+    for j in 0..last { total += points[j].distance(points[j + 1]) }
+    let run: f32 = 0.0
+    let lower: u32 = 0
+    for j in 0..last {
+        let here = side(points, j)
+        let before = if j > 0 { side(points, j - 1) } else if joined { side(points, last - 1) } else { here }
+        let after = if j + 1 < last { side(points, j + 1) } else if joined { side(points, 0) } else { here }
+        // A corner that was smoothed already has its ring.
+        if j == 0 || !smooth(before, here) {
+            lower = push_ring(mut b, spokes, points[j], blend(here, before), run / total, color)
+        }
+        run += points[j].distance(points[j + 1])
+        let upper = push_ring(mut b, spokes, points[j + 1], blend(here, after), run / total, color)
+        for i in 0..around {
+            if points[j].x > 0.0 {
+                // At a tip, vertex i belongs to wedge i.
+                let to = if points[j + 1].x > 0.0 { upper + i + 1 } else { upper + i }
+                push_triangle(mut b, lower + i, lower + i + 1, to)
+            }
+            if points[j + 1].x > 0.0 { push_triangle(mut b, lower + i, upper + i + 1, upper + i) }
+        }
+        lower = upper
+    }
+}
+
+/// The outward normal of the profile's part `j`, as long as the part.
+priv fn side(points: [math.Vec2], j: u64) -> math.Vec2 {
+    let d = points[j + 1].sub(points[j])
+    math.Vec2.new(d.y, -d.x)
+}
+
+priv fn smooth(a: math.Vec2, b: math.Vec2) -> bool {
+    a.normalize_or_zero().dot(b.normalize_or_zero()) >= SMOOTH_DOT
+}
+
+/// The normal where two parts meet. The longer part counts for more, so flat areas stay flat.
+priv fn blend(here: math.Vec2, next: math.Vec2) -> math.Vec2 {
+    if smooth(here, next) { here.add(next).normalize_or_zero() } else { here.normalize_or_zero() }
+}
+
+/// The vertices of one profile point all the way around, the first repeated at the end.
+priv fn push_ring(mut b: MeshBuilder, spokes: [Spoke], p: math.Vec2, n: math.Vec2, v: f32, color: math.Vec3) -> u32 {
+    let first = next_index(b)
+    let count = spokes.len() / 2
+    let tip = p.x <= 0.0
+    for i in 0..=count {
+        let s = spokes[(i * 2 + if tip { 1 } else { 0 }) % spokes.len()]
+        let at = s.out.scale(p.x * s.reach).add(math.Vec3.new(0.0, p.y, 0.0))
+        let normal = if tip && n.y.abs() > 0.5 {
+            math.Vec3.new(0.0, std.f32.signum(n.y), 0.0)
+        } else {
+            let flat = s.out.scale(n.x * s.reach).sub(s.along.scale(n.x * s.growth))
+            flat.add(math.Vec3.new(0.0, n.y * s.reach * s.reach, 0.0)).normalize_or_zero()
+        }
+        push_vertex(mut b, at, normal, math.Vec2.new(i.to_f32() / count.to_f32(), v), color)
+    }
+    first
+}
+
+/// A round bar along `path` with round ends. `radius(t)` is its radius `t` of the way along the
+/// path's points. UV x runs around and y along it.
+pub fn MeshBuilder.tube(mut b: MeshBuilder, path: [math.Vec3], sides: u32, color: math.Vec3, radius: f32 -> f32) {
+    let n = path.len()
+    if n < 2 { return }
+    let around = std.num.max(sides, 3)
+    let first = next_index(b)
+    let rings: u32 = 0
+    let across = math.Vec3.ZERO
+    for i in 0..n {
+        let d = path[if i + 1 < n { i + 1 } else { i }].sub(path[if i > 0 { i - 1 } else { i }]).normalize_or_zero()
+        // Carrying the last direction across along keeps the tube from twisting.
+        if i == 0 { across = if d.y.abs() < 0.9 { math.Vec3.Y } else { math.Vec3.X } }
+        across = across.sub(d.scale(across.dot(d))).normalize_or_zero()
+        let t = i.to_f32() / (n - 1).to_f32()
+        let r = std.f32.max(radius(t), 0.001)
+        let caps = if i == 0 || i + 1 == n { EDGE_STEPS } else { 0 }
+        for k in 0..=caps {
+            // From the start's tip outwards, or from the end's edge to its tip.
+            let lean = if i == 0 { k.to_f32() / EDGE_STEPS.to_f32() - 1.0 } else { k.to_f32() / EDGE_STEPS.to_f32() }
+            let (s, c) = std.f32.sin_cos(lean * std.f32.HALF_PI)
+            for j in 0..=around {
+                let (sj, cj) = std.f32.sin_cos((j % around).to_f32() / around.to_f32() * std.f32.TAU)
+                let out = across.scale(cj).add(d.cross(across).scale(sj))
+                let normal = out.scale(c).add(d.scale(s)).normalize_or_zero()
+                let uv = math.Vec2.new(j.to_f32() / around.to_f32(), t)
+                push_vertex(mut b, path[i].add(normal.scale(r)), normal, uv, color)
+            }
+            rings += 1
+        }
+    }
+    for i in 0..rings - 1 {
+        for j in 0..around {
+            let k = first + i * (around + 1) + j
+            let up = k + around + 1
+            if i > 0 { push_triangle(mut b, k, k + 1, up + 1) }
+            if i + 2 < rings { push_triangle(mut b, k, up + 1, up) }
+        }
+    }
+}
+
+/// A flat strip facing up along `path`, table points at height `y`. To close a loop, repeat its
+/// first point at the end. UV x runs across the strip and y along it, both 0 to 1.
+pub fn MeshBuilder.ribbon(mut b: MeshBuilder, path: [math.Vec2], width: f32, y: f32, color: math.Vec3) {
+    let n = path.len()
+    if n < 2 { return }
+    let closed = path[0].distance(path[n - 1]) < 0.001
+    let total: f32 = 0.0
+    for i in 0..n - 1 { total += path[i].distance(path[i + 1]) }
+    if total <= 0.0 { return }
+    let run: f32 = 0.0
+    let first = next_index(b)
+    for i in 0..n {
+        if i > 0 { run += path[i].distance(path[i - 1]) }
+        let into = if i > 0 { left_of(path[i - 1], path[i]) } else if closed { left_of(path[n - 2], path[0]) } else { math.Vec2.ZERO }
+        let on = if i + 1 < n { left_of(path[i], path[i + 1]) } else if closed { left_of(path[0], path[1]) } else { math.Vec2.ZERO }
+        let left = into.add(on).normalize_or_zero()
+        // Corners reach further out to keep the strip's width, but sharp ones not without limit.
+        let edge = left.scale(width * 0.5 / std.f32.max(left.dot(if i > 0 { into } else { on }), 0.5))
+        push_vertex(mut b, core.lift(path[i].add(edge), y), math.Vec3.Y, math.Vec2.new(0.0, run / total), color)
+        push_vertex(mut b, core.lift(path[i].sub(edge), y), math.Vec3.Y, math.Vec2.new(1.0, run / total), color)
+    }
+    for i in 0..n - 1 {
+        let k = first + i.to_u32() * 2
+        push_triangle(mut b, k, k + 1, k + 3)
+        push_triangle(mut b, k, k + 3, k + 2)
+    }
+}
+
+/// The unit vector to the left of someone walking from `a` to `b`.
+priv fn left_of(a: math.Vec2, b: math.Vec2) -> math.Vec2 {
+    let d = b.sub(a).normalize_or_zero()
+    math.Vec2.new(d.y, -d.x)
+}

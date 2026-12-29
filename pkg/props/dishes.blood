@@ -1,0 +1,279 @@
+/// The six dishes that stand at the stations.
+namespace props
+
+/// Two eggs for eyes and a bacon smile, the right way up from the front.
+priv fn egg_plate(mut b: mesh.MeshBuilder) {
+    plate(mut b, 3.2, core.SKY)
+    fried_egg(mut b, v3(-1.1, 0.14, -0.75), 0.4)
+    fried_egg(mut b, v3(1.1, 0.14, -0.75), 2.6)
+
+    // Bacon: a streaky strip, wavy along its length.
+    for lane in [-1.0f32, 0.0, 1.0] {
+        let strip: Vec<math.Vec3> = []
+        for i in 0..=22u32 {
+            let t = i.to_f32() / 11.0 - 1.0
+            let out = core.forward(t * 1.02).scale(2.0 + lane * 0.2)
+            strip.push(v3(out.x, 0.36 + 0.09 * std.f32.sin(t * 15.0), out.z - 0.1))
+        }
+        let color = if lane == 0.0 { mix(core.BLUSH, core.CREAM, 0.75) } else { mix(core.CORAL, core.TOAST, 0.35) }
+        b.tube(strip, 6, color) { _ => 0.15 }
+    }
+
+    for leaf in [v2(-0.18, 0.5), v2(0.18, -0.5), v2(0.0, 0.0)] {
+        let from = b.mark()
+        b.ellipsoid(math.Vec3.ZERO, v3(0.16, 0.06, 0.32), 8, core.SAGE)
+        b.transform(from, placed(v3(leaf.x, 0.24 + leaf.x.abs() * 0.2, -2.05), leaf.y * 2.0, -0.3, 0.0))
+    }
+}
+
+priv fn fried_egg(mut b: mesh.MeshBuilder, at: math.Vec3, turn: f32) {
+    let white = b.mark()
+    let shape = rounded([v3(1.0, 0.0, 0.0), v3(1.0, 0.13, 0.08), v3(0.5, 0.2, 0.2), v3(0.0, 0.22, 0.0)])
+    b.blob(shape, 30, core.WHITE) { a =>
+        1.0 + 0.09 * std.f32.sin(a * 3.0 + turn) + 0.05 * std.f32.sin(a * 5.0 - turn * 2.0)
+    }
+    // Browned at the edge.
+    b.paint(white) { p, c => if p.y < 0.05 { mix(core.BUTTER, core.TOAST, 0.35) } else { c } }
+    b.transform(white, moved(at))
+    b.ellipsoid(at.add(v3(0.0, 0.3, 0.05)), v3(0.56, 0.44, 0.56), 18, mix(core.HONEY, core.BUTTER, 0.25))
+    b.ellipsoid(at.add(v3(-0.2, 0.62, 0.3)), v3(0.13, 0.08, 0.1), 8, core.WHITE)
+}
+
+priv fn pancakes(mut b: mesh.MeshBuilder) {
+    plate(mut b, 2.8, core.BLUSH)
+    let brown = mix(core.TOAST, core.HONEY, 0.35)
+    let edge = mix(core.BUTTER, core.CREAM, 0.35)
+    for i in 0..5u32 {
+        let k = i.to_f32()
+        let r = 2.02 - 0.05 * k
+        let from = b.mark()
+        let shape = rounded([v3(0.0, 0.0, 0.0), v3(r, 0.0, 0.17), v3(r, 0.36, 0.17), v3(0.0, 0.36, 0.0)])
+        b.blob(shape, 32, edge) { a => 1.0 + 0.025 * std.f32.cos(a * 2.0 + k * 1.7) }
+        b.paint(from) { p, c => if core.ground(p).length() < r * 0.95 { brown } else { c } }
+        let nudge = core.forward(k * 2.4).scale(0.09)
+        b.transform(from, moved(nudge.add(v3(0.0, 0.15 + k * 0.36, 0.0))))
+    }
+
+    let top: f32 = 1.95
+    let syrup = mix(core.HONEY, core.COCOA, 0.22)
+    let pool = b.mark()
+    b.blob(spill(0.1, 0.12), 40, syrup) { a => 1.42 + 0.26 * std.f32.cos(a * 5.0) }
+    b.transform(pool, moved(v3(0.0, top - 0.01, 0.0)))
+    for i in 0..5u32 {
+        let k = i.to_f32()
+        let out = core.forward(k / 5.0 * std.f32.TAU)
+        let drop = 0.75 + 0.45 * std.f32.sin(k * 2.3 + 1.0)
+        let path = curve([
+            out.scale(1.35).add(v3(0.0, top + 0.0, 0.0)),
+            out.scale(1.72).add(v3(0.0, top - 0.01, 0.0)),
+            out.scale(2.0).add(v3(0.0, top - 0.28, 0.0)),
+            out.scale(2.06).add(v3(0.0, top - 0.35 - drop, 0.0)),
+        ], 4)
+        b.tube(path, 8, syrup) { t => 0.12 + 0.08 * t * t }
+    }
+
+    let pat = b.mark()
+    b.rounded_box(math.Vec3.ZERO, v3(0.52, 0.13, 0.52), 0.1, core.BUTTER)
+    b.transform(pat, placed(v3(0.1, top + 0.2, 0.05), 0.5, 0.06, 0.05))
+    strawberry(mut b, v3(0.05, top + 0.3, 0.0))
+    for at in [v2(1.0, 0.55), v2(-0.85, 0.75), v2(-0.6, -0.95)] {
+        b.sphere(core.lift(at, top + 0.2), 0.2, 12, mix(core.LILAC, core.COCOA, 0.35))
+    }
+}
+
+/// About 0.55 tall, sitting on `at`.
+priv fn strawberry(mut b: mesh.MeshBuilder, at: math.Vec3) {
+    let from = b.mark()
+    b.lathe(soft_profile([v2(0.0, 0.0), v2(0.17, 0.06), v2(0.31, 0.3), v2(0.22, 0.46), v2(0.0, 0.48)], 3), 14, core.CORAL)
+    for i in 0..10u32 {
+        let y = 0.14 + 0.2 * (i % 2).to_f32()
+        let r = if i % 2 == 0 { 0.232 } else { 0.312 }
+        b.ellipsoid(core.forward(i.to_f32() * 0.628).scale(r).add(v3(0.0, y, 0.0)), v3(0.025, 0.035, 0.025), 5, core.BUTTER)
+    }
+    for i in 0..5u32 {
+        let leaf = b.mark()
+        b.ellipsoid(v3(0.0, 0.0, 0.14), v3(0.07, 0.03, 0.15), 6, core.SAGE)
+        b.transform(leaf, placed(v3(0.0, 0.48, 0.0), i.to_f32() * 1.257, 0.25, 0.0))
+    }
+    b.transform(from, moved(at))
+}
+
+/// Six slices, one for each project.
+priv fn toast_rack(mut b: mesh.MeshBuilder) {
+    let wire = mix(core.STEEL, core.WHITE, 0.25)
+    let base: Vec<math.Vec3> = []
+    for i in 0..=28u32 {
+        let a = i.to_f32() / 28.0 * std.f32.TAU
+        base.push(core.forward(a).scale(squircle(a, 1.55, 2.75, 5.0)).add(v3(0.0, 0.42, 0.0)))
+    }
+    b.tube(base, 8, wire) { _ => 0.1 }
+    for x in [-1.2f32, 1.2] {
+        for z in [-2.35f32, 2.35] {
+            b.sphere(v3(x * 1.1, 0.2, z), 0.2, 12, core.CORAL)
+        }
+    }
+    for i in 0..7u32 {
+        let z = (i.to_f32() - 3.0) * 0.8
+        let arch = curve([v3(-1.5, 0.42, z), v3(-1.42, 1.15, z), v3(-0.75, 1.6, z), v3(0.75, 1.6, z), v3(1.42, 1.15, z), v3(1.5, 0.42, z)], 3)
+        b.tube(arch, 6, wire) { _ => 0.065 }
+    }
+    let handle = curve([v3(0.0, 0.42, -2.86), v3(0.0, 1.7, -2.8), v3(0.0, 2.6, -2.1), v3(0.0, 2.68, 0.0), v3(0.0, 2.6, 2.1), v3(0.0, 1.7, 2.8), v3(0.0, 0.42, 2.86)], 4)
+    b.tube(handle, 8, wire) { _ => 0.09 }
+
+    for i in 0..6u32 {
+        let k = i.to_f32()
+        let toasted = 0.05 + 0.3 * std.f32.fract(k * 0.618)
+        let from = b.mark()
+        slice(mut b, toasted)
+        b.transform(from, placed(v3(0.04 * std.f32.sin(k * 2.0), 1.36, (k - 2.5) * 0.8), 0.0, 0.05 * std.f32.sin(k * 2.7), 0.04 * std.f32.cos(k * 3.1)))
+    }
+    // Butter melting on the front slice.
+    b.rounded_box(v3(0.12, 1.45, 2.24), v3(0.34, 0.3, 0.07), 0.06, core.BUTTER)
+}
+
+/// A slice of bread around the origin, facing +z.
+priv fn slice(mut b: mesh.MeshBuilder, toasted: f32) {
+    let from = b.mark()
+    let crust = mix(core.TOAST, core.COCOA, toasted * 0.3)
+    let crumb = mix(mix(core.CREAM, core.BUTTER, 0.45), core.TOAST, toasted)
+    let side = rounded([v3(0.0, -0.17, 0.0), v3(1.0, -0.17, 0.07), v3(1.0, 0.17, 0.07), v3(0.0, 0.17, 0.0)])
+    b.blob(side, 36, crust) { a => bread(a) }
+    let face = rounded([v3(0.0, -0.19, 0.0), v3(0.86, -0.19, 0.03), v3(0.86, 0.19, 0.03), v3(0.0, 0.19, 0.0)])
+    b.blob(face, 36, crumb) { a => bread(a) }
+    b.transform(from, upright(math.Vec3.ZERO))
+}
+
+/// The outline of a slice, its top towards -z.
+priv fn bread(angle: f32) -> f32 {
+    let (s, c) = std.f32.sin_cos(angle)
+    let puff = std.f32.smoothstep(0.1, 0.75, -c) * std.f32.smoothstep(0.1, 0.7, s.abs())
+    squircle(angle, 1.18, 1.0, 5.0) * (1.0 + 0.1 * puff)
+}
+
+priv fn spice_set(mut b: mesh.MeshBuilder) {
+    let wood = mix(core.TOAST, core.HONEY, 0.3)
+    b.rounded_box(v3(0.0, 0.2, 0.0), v3(2.8, 0.2, 1.4), 0.16, wood)
+    for x in [-2.6f32, 2.6] { b.rounded_box(v3(x, 0.85, -1.2), v3(0.13, 0.65, 0.13), 0.1, wood) }
+    b.rounded_box(v3(0.0, 1.3, -1.2), v3(2.75, 0.17, 0.15), 0.12, wood)
+    let y: f32 = 0.38
+
+    // Salt and pepper stand in the middle, taller than the spices.
+    shaker(mut b, v3(-0.52, y, 0.05), core.WHITE, core.SKY, core.COCOA)
+    shaker(mut b, v3(0.62, y, 0.05), mix(core.COCOA, core.TOAST, 0.15), core.CORAL, core.CREAM)
+    spice_jar(mut b, v3(-2.08, y, -0.1), core.CORAL, core.CREAM)
+    spice_jar(mut b, v3(2.1, y, -0.1), core.SAGE, core.CREAM)
+    // Two little pots in front of the corners.
+    for x in [-1.4f32, 1.5] {
+        let from = b.mark()
+        b.lathe(rounded([v3(0.0, 0.0, 0.0), v3(0.26, 0.0, 0.08), v3(0.36, 0.3, 0.1), v3(0.3, 0.42, 0.04), v3(0.26, 0.34, 0.04), v3(0.0, 0.34, 0.0)]), 16, core.LILAC)
+        b.ellipsoid(v3(0.0, 0.33, 0.0), v3(0.28, 0.14, 0.28), 12, if x < 0.0 { core.HONEY } else { core.BUTTER })
+        b.transform(from, moved(v3(x, y, 0.9)))
+    }
+}
+
+/// 2.4 tall.
+priv fn shaker(mut b: mesh.MeshBuilder, at: math.Vec3, body: math.Vec3, cap: math.Vec3, ink: math.Vec3) {
+    let from = b.mark()
+    b.lathe(rounded([v3(0.0, 0.0, 0.0), v3(0.52, 0.0, 0.1), v3(0.4, 1.7, 0.08), v3(0.0, 1.7, 0.0)]), 20, body)
+    b.torus(v3(0.0, 1.7, 0.0), 0.4, 0.09, 20, cap)
+    b.ellipsoid(v3(0.0, 1.78, 0.0), v3(0.43, 0.6, 0.43), 16, cap)
+    for i in 0..5u32 {
+        let d = core.forward(i.to_f32() * 1.257).scale(0.35).add(v3(0.0, 0.94, 0.0))
+        button(mut b, v3(0.0, 1.78, 0.0).add(d.mul(v3(0.43, 0.6, 0.43))), d.mul(v3(1.0, 0.7, 1.0)), 0.045, 0.02, core.COCOA)
+    }
+    face(mut b, 1.05, 0.44, ink)
+    b.transform(from, moved(at))
+}
+
+/// 1.75 tall, filled with `spice` and corked.
+priv fn spice_jar(mut b: mesh.MeshBuilder, at: math.Vec3, spice: math.Vec3, label: math.Vec3) {
+    let from = b.mark()
+    let shape = [
+        v3(0.0, 0.0, 0.0), v3(0.56, 0.0, 0.1), v3(0.56, 0.98, 0.0), v3(0.56, 1.0, 0.0),
+        v3(0.56, 1.28, 0.14), v3(0.4, 1.36, 0.05), v3(0.4, 1.46, 0.0), v3(0.0, 1.46, 0.0),
+    ]
+    b.lathe(rounded(shape), 20, spice)
+    b.paint(from) { p, c => if p.y > 0.99 { mix(core.SKY, core.WHITE, 0.6) } else { c } }
+    b.lathe(rounded([v3(0.0, 1.4, 0.0), v3(0.36, 1.4, 0.0), v3(0.42, 1.75, 0.08), v3(0.0, 1.75, 0.0)]), 14, core.TOAST)
+    b.lathe([v2(0.565, 0.3), v2(0.575, 0.31), v2(0.575, 0.74), v2(0.565, 0.75)], 20, label)
+    button(mut b, v3(0.0, 0.52, 0.575), math.Vec3.Z, 0.15, 0.04, spice)
+    b.transform(from, moved(at))
+}
+
+priv fn cereal_bowl(mut b: mesh.MeshBuilder) {
+    let shape = rounded([
+        v3(0.0, 0.0, 0.0), v3(1.3, 0.0, 0.06), v3(1.36, 0.2, 0.08), v3(2.5, 0.5, 1.0), v3(2.98, 1.93, 0.08),
+        v3(2.84, 1.97, 0.06), v3(2.3, 0.75, 0.7), v3(0.0, 0.5, 0.0),
+    ])
+    b.lathe(shape, 44, mix(core.SKY, core.WHITE, 0.1))
+    b.torus(v3(0.0, 1.95, 0.0), 2.9, 0.08, 44, core.WHITE)
+    for i in 0..14u32 {
+        let out = core.forward(i.to_f32() / 14.0 * std.f32.TAU)
+        button(mut b, out.scale(2.76).add(v3(0.0, 1.3, 0.0)), out.add(v3(0.0, -0.4, 0.0)), 0.24, 0.05, if i % 2 == 0 { core.WHITE } else { core.CORAL })
+    }
+    b.lathe([v2(2.72, 1.6), v2(1.4, 1.62), v2(0.0, 1.62)], 32, mix(core.WHITE, core.CREAM, 0.5))
+
+    let hoops: [math.Vec3; 6] = [core.CORAL, core.HONEY, core.MINT, core.LILAC, core.PEACH, core.BUTTER]
+    let rng = std.rand.seeded(12)
+    for i in 0..26u32 {
+        // Sunflower spacing keeps them apart without rows.
+        let at = core.forward(i.to_f32() * 2.4).scale(0.46 * std.f32.sqrt(i.to_f32() + 0.6))
+        let from = b.mark()
+        b.torus(math.Vec3.ZERO, 0.22, 0.12, 12, hoops[(i % 6).to_u64()])
+        b.transform(from, placed(at.add(v3(0.0, 1.68, 0.0)), rng.range_f32(0.0, 3.0), rng.range_f32(-0.5, 0.5), rng.range_f32(-0.5, 0.5)))
+    }
+    let handle = curve([v3(-0.6, 1.5, -0.5), v3(-1.5, 1.95, -1.1), v3(-2.35, 2.06, -1.7)], 5)
+    b.tube(handle, 8, mix(core.STEEL, core.WHITE, 0.2)) { t => 0.08 + 0.05 * t }
+}
+
+priv fn teapot(mut b: mesh.MeshBuilder) {
+    let x: f32 = -0.75
+    let glaze = core.MINT
+    b.lathe(rounded([v3(0.0, 0.0, 0.0), v3(0.95, 0.0, 0.06), v3(0.95, 0.4, 0.0), v3(0.0, 0.4, 0.0)]), 28, core.CREAM)
+    b.ellipsoid(v3(0.0, 1.45, 0.0), v3(1.55, 1.3, 1.55), 32, glaze)
+    b.torus(v3(0.0, 2.55, 0.0), 0.82, 0.12, 28, core.CREAM)
+    b.ellipsoid(v3(0.0, 2.58, 0.0), v3(0.78, 0.46, 0.78), 22, glaze)
+    b.sphere(v3(0.0, 3.28, 0.0), 0.29, 14, core.CORAL)
+    b.torus(v3(0.0, 3.02, 0.0), 0.14, 0.07, 14, core.CREAM)
+    b.transform(0, moved(v3(x, 0.0, 0.0)))
+
+    let spout = curve([v3(x + 1.2, 1.15, 0.0), v3(x + 1.85, 1.35, 0.0), v3(x + 2.1, 2.05, 0.0), v3(x + 2.5, 2.6, 0.0)], 5)
+    b.tube(spout, 14, glaze) { t => 0.42 - 0.2 * t }
+    let tip = v3(0.6, 0.8, 0.0)
+    button(mut b, v3(x + 2.58, 2.71, 0.0), tip, 0.24, 0.09, core.CREAM)
+    button(mut b, v3(x + 2.63, 2.78, 0.0), tip, 0.14, 0.05, core.COCOA)
+    let handle = curve([v3(x - 1.2, 2.15, 0.0), v3(x - 1.85, 2.3, 0.0), v3(x - 2.1, 1.6, 0.0), v3(x - 1.85, 0.95, 0.0), v3(x - 1.3, 0.85, 0.0)], 4)
+    b.tube(handle, 10, core.CREAM) { _ => 0.15 }
+
+    // Flowers painted around the belly.
+    for i in 0..6u32 {
+        let from = b.mark()
+        daisy(mut b, math.Vec3.ZERO, if i % 2 == 0 { 0.36 } else { 0.24 }, if i % 2 == 0 { core.WHITE } else { core.BLUSH })
+        let height = if i % 2 == 0 { 1.5 } else { 1.8 }
+        let reach = if i % 2 == 0 { 1.55 } else { 1.49 }
+        let yaw = i.to_f32() * 0.55 - 1.37
+        b.transform(from, placed(core.forward(yaw).scale(reach).add(v3(x, height, 0.0)), yaw, if i % 2 == 0 { 0.0 } else { -0.25 }, 0.0))
+    }
+
+    tea_cup(mut b)
+}
+
+/// The cup around `core.TEA_OFFSET`. Its inside is a little narrower than the tea's disc there, so
+/// no gap shows.
+priv fn tea_cup(mut b: mesh.MeshBuilder) {
+    let from = b.mark()
+    b.lathe(rounded([v3(0.0, 0.0, 0.0), v3(0.5, 0.0, 0.04), v3(0.89, 0.1, 0.03), v3(0.87, 0.16, 0.03), v3(0.5, 0.09, 0.08), v3(0.0, 0.09, 0.0)]), 28, core.CREAM)
+    let cup = rounded([
+        v3(0.0, 0.1, 0.0), v3(0.38, 0.1, 0.04), v3(0.7, 0.45, 0.25), v3(0.85, 1.32, 0.04),
+        v3(0.76, 1.32, 0.04), v3(0.56, 0.5, 0.2), v3(0.0, 0.4, 0.0),
+    ])
+    b.lathe(cup, 28, core.WHITE)
+    b.torus(v3(0.0, 1.31, 0.0), 0.805, 0.05, 28, core.CORAL)
+    let out = v3(-0.86, 0.0, 0.5)
+    let up = math.Vec3.Y
+    let ear = curve([
+        out.scale(0.76).add(up.scale(1.08)), out.scale(1.14).add(up.scale(1.1)), out.scale(1.16).add(up.scale(0.68)), out.scale(0.7).add(up.scale(0.5)),
+    ], 4)
+    b.tube(ear, 8, core.WHITE) { _ => 0.075 }
+    b.transform(from, moved(core.TEA_OFFSET.mul(v3(1.0, 0.0, 1.0))))
+}

@@ -1,0 +1,190 @@
+/// The table, and everything that lies flat on it.
+namespace props
+
+/// Squares of the tablecloth along x and z.
+const CHECKS_X: u32 = 48
+const CHECKS_Z: u32 = 32
+
+/// Heights of the track's parts; far enough apart not to flicker into each other.
+const TRACK_Y: f32 = 0.024
+const TRACK_RUNNER_Y: f32 = 0.028
+const TRACK_STITCH_Y: f32 = 0.034
+
+/// A gingham cloth over a wooden top, with a scalloped edge.
+priv fn table(mut b: mesh.MeshBuilder) {
+    let top = core.TABLE_THICKNESS
+    let hx = core.TABLE_HALF_X
+    let hz = core.TABLE_HALF_Z
+    let hem = mix(core.MINT, core.WHITE, 0.15)
+    b.rounded_box(v3(0.0, 0.6, 0.0), v3(hx - 0.6, 0.6, hz - 0.6), 0.3, core.TOAST)
+    b.rounded_box(v3(0.0, 1.5, 0.0), v3(hx - 0.15, 0.49, hz - 0.15), 0.45, hem)
+    for i in 0..20u32 {
+        for side in [-1.0f32, 1.0] {
+            let x = (i.to_f32() + 0.5) / 20.0 * 2.0 - 1.0
+            b.ellipsoid(v3(x * (hx - 0.4), 1.0, side * (hz - 0.2)), v3(3.0, 0.85, 0.2), 10, hem)
+        }
+    }
+    for i in 0..13u32 {
+        for side in [-1.0f32, 1.0] {
+            let z = (i.to_f32() + 0.5) / 13.0 * 2.0 - 1.0
+            b.ellipsoid(v3(side * (hx - 0.2), 1.0, z * (hz - 0.4)), v3(0.2, 0.85, 3.1), 10, hem)
+        }
+    }
+
+    let inset: f32 = 0.6
+    let half = v2(hx - inset, hz - inset)
+    let cell = v2(half.x * 2.0 / CHECKS_X.to_f32(), half.y * 2.0 / CHECKS_Z.to_f32())
+    for i in 0..CHECKS_X {
+        for j in 0..CHECKS_Z {
+            let corner = v2(i.to_f32() * cell.x - half.x, j.to_f32() * cell.y - half.y)
+            tile(mut b, corner, corner.add(cell), top, cloth(i, j))
+        }
+    }
+    b.flow_uv(0)
+}
+
+/// Gingham: dyed threads both ways, darkest where they cross. A plain band runs around the edge.
+priv fn cloth(i: u32, j: u32) -> math.Vec3 {
+    let edge = std.num.min(std.num.min(i, CHECKS_X - 1 - i), std.num.min(j, CHECKS_Z - 1 - j))
+    if edge == 0 { return mix(core.MINT, core.WHITE, 0.15) }
+    if edge == 1 { return core.CREAM }
+    let threads = (i % 2 + j % 2).to_f32()
+    mix(mix(core.CREAM, core.WHITE, 0.4), core.MINT, threads * 0.34)
+}
+
+/// A flat rectangle facing up.
+priv fn tile(mut b: mesh.MeshBuilder, lo: math.Vec2, hi: math.Vec2, y: f32, color: math.Vec3) {
+    let x = (lo.x + hi.x) * 0.5
+    b.ribbon([v2(x, lo.y), v2(x, hi.y)], hi.x - lo.x, y, color)
+}
+
+/// A runner along the loop with pale edges and stitches down its middle.
+pub fn track_mesh(track: core.Track) -> core.MeshData {
+    let b = mesh.MeshBuilder.new()
+    let n = track.points.len()
+    if n < 2 { return b.finish() }
+    let loop_path = track.points.clone()
+    loop_path.push(track.points[0])
+    let w = track.width
+    b.ribbon(loop_path, w, TRACK_Y, mix(core.CREAM, core.WHITE, 0.5))
+    b.ribbon(loop_path, w * 0.88, TRACK_RUNNER_Y, mix(core.BLUSH, core.WHITE, 0.12))
+    for i in 0..n {
+        let a = loop_path[i]
+        let z = loop_path[i + 1]
+        b.ribbon([a.lerp(z, 0.2), a.lerp(z, 0.75)], w * 0.03, TRACK_STITCH_Y, core.WHITE)
+    }
+    b.finish()
+}
+
+/// A loop that fills the table. The game draws `track_mesh` of its layout instead.
+priv fn sample_track() -> core.MeshData {
+    let width: f32 = 6.0
+    let x = core.TABLE_HALF_X - width * 0.5
+    let z = core.TABLE_HALF_Z - width * 0.5
+    let points = [core.ground(core.forward(i.to_f32() / 96.0 * std.f32.TAU)).mul(v2(x, z)) for i in 0..96u32]
+    track_mesh(core.Track { points, width })
+}
+
+/// Melted butter, with a few drops around it.
+priv fn butter_slick(mut b: mesh.MeshBuilder) {
+    let size = core.prop_size(.Butter)
+    b.blob(spill(size.y, 0.12), 48, core.BUTTER) { a => squircle(a, size.x, size.z, 2.6) * wobble(a, 0.12, 1.0) }
+    b.paint(0) { p, c => mix(mix(c, core.WHITE, 0.45), mix(c, core.HONEY, 0.12), core.ground(p).length() / size.x) }
+    drop(mut b, v2(2.1, 1.55), 0.3, size.y * 0.8, core.BUTTER)
+    drop(mut b, v2(-2.15, -1.5), 0.24, size.y * 0.8, core.BUTTER)
+}
+
+/// Below 1 by at most `depth`, reaching 1 along both axes.
+priv fn wobble(angle: f32, depth: f32, lean: f32) -> f32 {
+    let wave = std.f32.sin(angle * 2.0)
+    1.0 - depth * wave * wave * (0.5 + 0.5 * std.f32.sin(angle * 3.0 + lean))
+}
+
+priv fn drop(mut b: mesh.MeshBuilder, at: math.Vec2, r: f32, height: f32, color: math.Vec3) {
+    let from = b.mark()
+    let shape = [v2(p.x * r, p.y) for p in spill(height, 0.35)]
+    b.lathe(shape, 14, color)
+    b.transform(from, moved(core.lift(at, 0.0)))
+}
+
+/// Jam. The shader draws the arrows, which run along v.
+priv fn boost_strip(mut b: mesh.MeshBuilder) {
+    let size = core.prop_size(.BoostStrip)
+    let shape = [v2(1.0, 0.0), v2(0.985, 0.045), v2(0.95, 0.06), v2(0.89, 0.06), v2(0.885, 0.06), v2(0.0, 0.06)]
+    let jam = mix(core.CORAL, core.BLUSH, 0.4)
+    // Built square and then stretched, which puts enough points in the corners.
+    b.blob(shape, 48, core.CREAM) { a => squircle(a, 1.0, 1.0, 9.0) }
+    b.paint(0) { p, c => if core.ground(p).length() < 0.8875 * squircle(core.yaw_of(core.ground(p)), 1.0, 1.0, 9.0) { jam } else { c } }
+    b.transform(0, math.Mat4.from_scale(v3(size.x, 1.0, size.z)))
+    b.flow_uv(0)
+}
+
+/// A silver tray. All of it is at the mirror's height or below, so the car can cross it.
+priv fn tray(mut b: mesh.MeshBuilder) {
+    let size = core.prop_size(.Tray)
+    let y = core.MIRROR_Y
+    let shape = [v2(1.0, 0.0), v2(0.995, y * 0.7), v2(0.985, y), v2(0.925, y), v2(0.922, y), v2(0.5, y), v2(0.0, y)]
+    b.blob(shape, 96, core.STEEL) { a => tray_outline(a, size) }
+    b.paint(0) { p, c =>
+        let edge = core.ground(p).length() / tray_outline(core.yaw_of(core.ground(p)), size)
+        if edge > 0.9235 { mix(core.LILAC, core.WHITE, 0.2) } else { mix(c, core.WHITE, 0.3) }
+    }
+    b.flow_uv(0)
+}
+
+/// A rounded rectangle with a handle at either end.
+priv fn tray_outline(angle: f32, size: math.Vec3) -> f32 {
+    std.f32.max(squircle(angle, size.x - 0.6, size.z, 7.0), squircle(angle, size.x, 1.3, 5.0))
+}
+
+priv fn milk_puddle(mut b: mesh.MeshBuilder) {
+    let size = core.prop_size(.MilkPuddle)
+    b.blob(spill(size.y, 0.06), 56, core.WHITE) { a => squircle(a, size.x, size.z, 2.2) * wobble(a, 0.22, 2.2) }
+    drop(mut b, v2(3.35, 2.35), 0.42, size.y, core.WHITE)
+    drop(mut b, v2(-3.3, -2.3), 0.34, size.y, core.WHITE)
+    drop(mut b, v2(-3.55, 2.0), 0.22, size.y, core.WHITE)
+    b.flow_uv(0)
+}
+
+/// Runs out of the jar at -z and pools at +z.
+priv fn honey_spill(mut b: mesh.MeshBuilder) {
+    let size = core.prop_size(.HoneySpill)
+    b.blob(spill(size.y, 0.12), 44, core.HONEY) { a =>
+        let c = std.f32.cos(a)
+        squircle(a, size.x, size.z, if c < 0.0 { 1.25 } else { 2.0 }) * wobble(a, 0.1, 0.4)
+    }
+    b.flow_uv(0)
+}
+
+/// The disc of tea that `app` puts in the cup.
+priv fn tea_surface(mut b: mesh.MeshBuilder) {
+    let size = core.prop_size(.TeaSurface)
+    let tea = mix(core.TOAST, core.HONEY, 0.45)
+    b.lathe([v2(size.x, 0.0), v2(size.x, size.y), v2(size.x * 0.8, size.y), v2(size.x * 0.4, size.y), v2(0.0, size.y)], 28, tea)
+    b.paint(0) { p, c => mix(c, core.COCOA, 0.3 * core.ground(p).length() / size.x) }
+    b.flow_uv(0)
+}
+
+/// Two rows of checks on a strip of icing, scattered with sprinkles.
+priv fn start_line(mut b: mesh.MeshBuilder) {
+    let size = core.prop_size(.StartLine)
+    let shape = [v2(1.0, 0.0), v2(0.99, 0.025), v2(0.97, 0.034), v2(0.0, 0.034)]
+    b.blob(shape, 48, core.WHITE) { a => squircle(a, 1.0, 1.0, 12.0) }
+    b.transform(0, math.Mat4.from_scale(v3(size.x, 1.0, size.z)))
+    let cell: f32 = 0.35
+    for i in 0..16u32 {
+        for j in 0..4u32 {
+            if (i + j) % 2 == 0 {
+                let lo = v2((i.to_f32() - 8.0) * cell, (j.to_f32() - 2.0) * cell)
+                tile(mut b, lo, lo.add(math.Vec2.splat(cell)), 0.039, mix(core.COCOA, core.LILAC, 0.25))
+            }
+        }
+    }
+    let colors: [math.Vec3; 5] = [core.CORAL, core.BUTTER, core.MINT, core.SKY, core.HONEY]
+    let rng = std.rand.seeded(3)
+    for i in 0..30u32 {
+        let from = b.mark()
+        b.ellipsoid(math.Vec3.ZERO, v3(0.06, 0.009, 0.16), 6, colors[(i % 5).to_u64()])
+        b.transform(from, placed(v3(rng.range_f32(-2.75, 2.75), 0.0405, rng.range_f32(-0.6, 0.6)), rng.range_f32(0.0, 3.1), 0.0, 0.0))
+    }
+}

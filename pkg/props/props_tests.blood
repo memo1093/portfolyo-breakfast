@@ -1,16 +1,144 @@
 namespace props
 
-test "every kind builds a mesh that stands on the ground" {
-    for k in core.PROP_KINDS {
-        let m = build(k)
-        assert m.verts.len() > 0 && m.verts.len() % core.VERTEX_FLOATS == 0
-        for v in 0..m.verts.len() / core.VERTEX_FLOATS {
-            assert m.verts[v * core.VERTEX_FLOATS + 1] >= 0.0
-        }
+const MAX_VERTICES: u64 = 20000
+
+fn vec_at(m: core.MeshData, vertex: u64, offset: u64) -> math.Vec3 {
+    let i = vertex * core.VERTEX_FLOATS + offset
+    math.Vec3.new(m.verts[i], m.verts[i + 1], m.verts[i + 2])
+}
+
+fn vertex_count(m: core.MeshData) -> u64 { m.verts.len() / core.VERTEX_FLOATS }
+
+/// The mesh is sound, stands on the ground, and fills its `core.prop_size` without leaving it.
+/// Returns it for more checks, because building one takes a while in the test runner.
+fn check_kind(k: core.PropKind) -> core.MeshData {
+    let m = build(k)
+    let count = vertex_count(m)
+    assert count > 0 && count < MAX_VERTICES && m.verts.len() % core.VERTEX_FLOATS == 0
+    assert m.indices.len() > 0 && m.indices.len() % 3 == 0
+    for i in m.indices { assert i.to_u64() < count }
+
+    let lo = vec_at(m, 0, 0)
+    let hi = lo
+    for v in 0..count {
+        let p = vec_at(m, v, 0)
+        lo = lo.min(p)
+        hi = hi.max(p)
+        assert (vec_at(m, v, 3).length() - 1.0).abs() < 0.01
+        let c = vec_at(m, v, 8)
+        assert c.min(math.Vec3.ZERO) == math.Vec3.ZERO && c.max(math.Vec3.ONE) == math.Vec3.ONE
+    }
+    let size = core.prop_size(k)
+    let slack: f32 = 0.005
+    assert lo.y >= -0.0001 && hi.y <= size.y + slack
+    // The car's wheels are meshes of their own.
+    if k != .Car { assert lo.y < 0.025 }
+    assert lo.x >= -size.x - slack && hi.x <= size.x + slack
+    assert lo.z >= -size.z - slack && hi.z <= size.z + slack
+    // The track lies as low as it can.
+    if k != .Track { assert hi.y > size.y * 0.85 }
+    let reach = hi.max(lo.neg())
+    assert reach.x > size.x * 0.85 && reach.z > size.z * 0.85
+    m
+}
+
+fn check_kinds(kinds: [core.PropKind]) {
+    for k in kinds { let _ = check_kind(k) }
+}
+
+/// UVs run from 0 to 1 along the way the mesh faces.
+fn check_flow(m: core.MeshData, k: core.PropKind) {
+    let size = core.prop_size(k)
+    let lo = math.Vec2.ONE
+    let hi = math.Vec2.ZERO
+    for v in 0..vertex_count(m) {
+        let p = vec_at(m, v, 0)
+        let uv = vec_at(m, v, 6).truncate()
+        lo = lo.min(uv)
+        hi = hi.max(uv)
+        assert (uv.x - (0.5 - p.x / size.x * 0.5)).abs() < 0.1
+        assert (uv.y - (0.5 + p.z / size.z * 0.5)).abs() < 0.1
+    }
+    assert lo.length() < 0.001 && hi.distance(math.Vec2.ONE) < 0.001
+}
+
+/// How many of the mesh's vertices lie at height `y` and face up.
+fn level_at(m: core.MeshData, y: f32) -> u64 {
+    let level: u64 = 0
+    for v in 0..vertex_count(m) {
+        if (vec_at(m, v, 0).y - y).abs() < 0.0001 && vec_at(m, v, 3).y > 0.9 { level += 1 }
+    }
+    level
+}
+
+test "car and wheel" { check_kinds([.Car, .Wheel]) }
+test "egg plate, pancakes, toast rack" { check_kinds([.EggPlate, .Pancakes, .ToastRack]) }
+test "spice set, cereal bowl" { check_kinds([.SpiceSet, .CerealBowl]) }
+test "shakers, glass, honey jar" { check_kinds([.Salt, .Pepper, .Glass, .HoneyJar]) }
+test "sugar cube, olive, tomato" { check_kinds([.SugarCube, .Olive, .Tomato]) }
+test "cutlery" { check_kinds([.Spoon, .Fork, .Knife]) }
+test "track, butter, start line" { check_kinds([.Track, .Butter, .StartLine]) }
+
+test "scrolling surfaces have uvs along the way they face" {
+    for k in [core.PropKind.BoostStrip, .TeaSurface, .HoneySpill] { check_flow(check_kind(k), k) }
+}
+
+test "mirrors are flat at the mirror's height" {
+    for k in [core.PropKind.Tray, .MilkPuddle] {
+        let m = check_kind(k)
+        check_flow(m, k)
+        assert level_at(m, core.MIRROR_Y) * 3 > vertex_count(m)
     }
 }
 
-test "the track mesh closes its loop" {
-    let track = core.Track { points: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.ONE], width: 0.1 }
-    assert track_mesh(track).indices.len() == 18
+test "the table's top is flat at its full height" {
+    assert level_at(check_kind(.Table), core.TABLE_THICKNESS) > 1000
+}
+
+test "the tea fills the teapot's cup" {
+    let m = check_kind(.Teapot)
+    let tea = core.prop_size(.TeaSurface)
+    let rim: f32 = 0.0
+    let wall_inside: f32 = 0.0
+    for v in 0..vertex_count(m) {
+        let p = vec_at(m, v, 0).sub(core.TEA_OFFSET)
+        let r = core.ground(p).length()
+        // Nothing sticks out of the tea or lies over it.
+        if r < tea.x * 0.9 { assert p.y < 0.0 }
+        if r < 1.0 { rim = std.f32.max(rim, p.y) }
+        if p.y > 0.0 && p.y < 0.5 && r < 1.0 { wall_inside = std.f32.max(wall_inside, r) }
+    }
+    assert rim > tea.y + 0.05 && rim < 0.4
+    // The disc's edge ends inside the wall.
+    assert wall_inside > tea.x
+}
+
+test "the track mesh is a flat closed loop as wide as the track" {
+    let track = core.Track { points: [math.Vec2.ZERO, math.Vec2.new(20.0, 0.0), math.Vec2.new(20.0, 20.0), math.Vec2.new(0.0, 20.0)], width: 4.0 }
+    let m = track_mesh(track)
+    let lo = vec_at(m, 0, 0)
+    let hi = lo
+    for v in 0..vertex_count(m) {
+        let p = vec_at(m, v, 0)
+        lo = lo.min(p)
+        hi = hi.max(p)
+        assert vec_at(m, v, 3) == math.Vec3.Y
+    }
+    // The middle of the first side, the one that joins the last point to the first, is covered too.
+    assert lo.distance(math.Vec3.new(-2.0, lo.y, -2.0)) < 0.01 && hi.distance(math.Vec3.new(22.0, hi.y, 22.0)) < 0.01
+    assert lo.y > 0.0 && hi.y < 0.05
+}
+
+test "a track without points has no mesh" {
+    assert track_mesh(core.Track { points: [], width: 4.0 }).indices.len() == 0
+}
+
+test "surfaces with their own shader ask for it" {
+    assert material(.Table) == .Cloth
+    assert material(.Glass) == .Glass
+    assert material(.TeaSurface) == .Tea
+    assert material(.HoneySpill) == .Honey
+    assert material(.BoostStrip) == .BoostArrows
+    assert material(.Tray) == .Mirror
+    assert material(.MilkPuddle) == .Milk
 }

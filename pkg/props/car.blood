@@ -1,0 +1,90 @@
+/// The toy car. The camera follows it, so its back has the most to look at.
+namespace props
+
+/// The body alone; `app` puts the wheels on.
+priv fn car_body(mut b: mesh.MeshBuilder) {
+    let paint = core.CORAL
+    let trim = core.CREAM
+    b.rounded_box(v3(0.0, 0.6, 0.0), v3(0.62, 0.3, 1.42), 0.24, paint)
+    b.rounded_box(v3(0.0, 0.42, 0.0), v3(0.64, 0.1, 1.44), 0.1, trim)
+    b.rounded_box(v3(0.0, 0.88, 0.0), v3(0.15, 0.05, 1.22), 0.045, trim)
+
+    // Cabin: glass all around, pillars at its corners, a roof on top.
+    b.rounded_box(v3(0.0, 0.98, -0.12), v3(0.5, 0.27, 0.68), 0.2, mix(core.SKY, core.WHITE, 0.2))
+    b.rounded_box(v3(0.0, 1.2, -0.12), v3(0.54, 0.1, 0.66), 0.095, trim)
+    for x in [-0.46f32, 0.46] {
+        for z in [-0.72f32, -0.08, 0.48] {
+            b.tube([v3(x, 0.84, z), v3(x, 1.18, z * 0.92)], 6, paint) { _ => 0.055 }
+        }
+    }
+
+    for x in [-0.76f32, 0.76] {
+        for z in [-core.WHEEL_Z, core.WHEEL_Z] { fender(mut b, v3(x, core.WHEEL_RADIUS, z), paint) }
+        // Running board between the fenders.
+        b.rounded_box(v3(x * 0.93, 0.4, 0.0), v3(0.14, 0.06, 0.5), 0.055, trim)
+    }
+
+    // Back: lamps, bumper, and a cookie for a spare wheel.
+    for x in [-0.45f32, 0.45] {
+        button(mut b, v3(x, 0.68, -1.4), math.Vec3.NEG_Z, 0.13, 0.05, trim)
+        button(mut b, v3(x, 0.68, -1.42), math.Vec3.NEG_Z, 0.095, 0.08, mix(core.CORAL, core.WHITE, 0.0).mul(v3(0.95, 0.5, 0.5)))
+    }
+    bumper(mut b, -1.0, trim)
+    cookie(mut b, v3(0.0, 0.7, -1.47))
+
+    // Front: big eyes and a smile.
+    for x in [-0.36f32, 0.36] {
+        button(mut b, v3(x, 0.72, 1.36), math.Vec3.Z, 0.2, 0.09, trim)
+        button(mut b, v3(x, 0.72, 1.4), math.Vec3.Z, 0.15, 0.12, core.BUTTER)
+        button(mut b, v3(x * 0.92, 0.72, 1.49), math.Vec3.Z, 0.065, 0.045, core.COCOA)
+    }
+    let smile = curve([v3(-0.2, 0.6, 1.42), v3(0.0, 0.53, 1.44), v3(0.2, 0.6, 1.42)], 4)
+    b.tube(smile, 6, core.COCOA) { _ => 0.028 }
+    bumper(mut b, 1.0, trim)
+}
+
+/// An arch over a wheel, clear of the tyre.
+priv fn fender(mut b: mesh.MeshBuilder, axle: math.Vec3, color: math.Vec3) {
+    let arch: Vec<math.Vec3> = []
+    for i in 0..=10u32 {
+        let (s, c) = std.f32.sin_cos((i.to_f32() / 10.0 * 1.1 - 0.05) * std.f32.PI)
+        arch.push(v3(0.0, s * 0.53, c * 0.53))
+    }
+    let from = b.mark()
+    b.tube(arch, 8, color) { _ => 0.045 }
+    b.transform(from, moved(axle).mul(math.Mat4.from_scale(v3(3.1, 1.0, 1.0))))
+}
+
+priv fn bumper(mut b: mesh.MeshBuilder, end: f32, color: math.Vec3) {
+    let bar = curve([v3(-0.66, 0.38, end * 1.4), v3(0.0, 0.38, end * 1.52), v3(0.66, 0.38, end * 1.4)], 4)
+    b.tube(bar, 8, color) { _ => 0.075 }
+}
+
+priv fn cookie(mut b: mesh.MeshBuilder, at: math.Vec3) {
+    let from = b.mark()
+    let shape = rounded([v3(0.0, 0.0, 0.0), v3(0.3, 0.0, 0.05), v3(0.3, 0.1, 0.05), v3(0.0, 0.1, 0.0)])
+    b.lathe(shape, 18, core.TOAST)
+    for chip in [v2(0.0, 0.02), v2(0.15, 0.08), v2(-0.13, 0.12), v2(-0.1, -0.13), v2(0.09, -0.17), v2(0.03, 0.2)] {
+        b.ellipsoid(core.lift(chip, 0.1), v3(0.045, 0.025, 0.045), 6, core.COCOA)
+    }
+    b.transform(from, moved(at).mul(math.Mat4.from_rotation_x(-std.f32.HALF_PI)))
+}
+
+/// The axle runs along x, `core.WHEEL_RADIUS` above the ground.
+priv fn wheel(mut b: mesh.MeshBuilder) {
+    let r = core.WHEEL_RADIUS
+    let tyre = rounded([
+        v3(0.0, -0.15, 0.0), v3(0.27, -0.15, 0.02), v3(0.3, -0.19, 0.03), v3(r, -0.19, 0.11),
+        v3(r, 0.19, 0.11), v3(0.3, 0.19, 0.03), v3(0.27, 0.15, 0.02), v3(0.0, 0.15, 0.0),
+    ])
+    b.lathe(tyre, 20, core.COCOA)
+    for side in [-1.0f32, 1.0] {
+        b.ellipsoid(v3(0.0, side * 0.14, 0.0), v3(0.265, 0.04, 0.265), 14, core.CREAM)
+        for i in 0..5u32 {
+            let at = core.forward(i.to_f32() / 5.0 * std.f32.TAU).scale(0.16)
+            b.ellipsoid(at.add(v3(0.0, side * 0.165, 0.0)), v3(0.045, 0.025, 0.045), 6, core.CORAL)
+        }
+        b.ellipsoid(v3(0.0, side * 0.17, 0.0), v3(0.075, 0.03, 0.075), 8, core.BUTTER)
+    }
+    b.transform(0, moved(v3(0.0, r, 0.0)).mul(math.Mat4.from_rotation_z(std.f32.HALF_PI)))
+}
