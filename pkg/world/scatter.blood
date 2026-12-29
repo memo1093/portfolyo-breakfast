@@ -1,0 +1,280 @@
+/// The families of things on the table, each with its own rule for where it goes.
+namespace world
+
+/// Bends wider than these count as straight, and as gentle.
+const STRAIGHT: f32 = 1.0 / 45.0
+const GENTLE: f32 = 1.0 / 20.0
+
+/// Road kept empty behind a ramp, in track points.
+const LANDING: u64 = 7
+
+/// How far fork and knife lean along the road, so that a car slides past instead of stopping.
+const CHICANE_LEAN: f32 = 0.45
+const CHICANE_STEP: u64 = 6
+
+/// Lays everything but the stations. False if something every table needs has no room.
+priv fn furnish(mut p: Plan, mut rng: std.rand.Rng) -> bool {
+    if !lay_mirror(mut p, mut rng, .Tray) || !lay_mirror(mut p, mut rng, .MilkPuddle) { return false }
+    if !lay_on_road(mut p, mut rng, .Spoon, .Ramp, 0.9, LANDING) || !stand_chicane(mut p, mut rng) { return false }
+    for _ in 0..2u32 {
+        if !lay_on_road(mut p, mut rng, .BoostStrip, .Boost, 0.8, 0) { return false }
+    }
+    if !lay_on_road(mut p, mut rng, .Butter, .Butter, 0.6, 0) || !stand_honey(mut p, mut rng) { return false }
+
+    let must: [core.PropKind; 3] = [.Salt, .Pepper, .Glass]
+    for kind in must {
+        if !stand_at_edge(mut p, mut rng, kind) { return false }
+    }
+    if !drop_sugar(mut p, mut rng, true) || !drop_olives(mut p, mut rng) || !drop_tomato(mut p, mut rng) { return false }
+
+    // The rest is as much as fits.
+    if rng.below(2) == 0 { let _ = lay_on_road(mut p, mut rng, .BoostStrip, .Boost, 0.8, 0) }
+    if rng.below(2) == 0 { let _ = lay_on_road(mut p, mut rng, .Butter, .Butter, 0.6, 0) }
+    for _ in 0..3 + rng.below(4) {
+        let kind = must[rng.below(3)]
+        let _ = stand_at_edge(mut p, mut rng, kind)
+    }
+    if rng.below(2) == 0 { let _ = drop_olives(mut p, mut rng) }
+    for _ in 0..1 + rng.below(3) { let _ = drop_tomato(mut p, mut rng) }
+    for _ in 0..1 + rng.below(3) { let _ = drop_sugar(mut p, mut rng, false) }
+    for _ in 0..3 + rng.below(5) {
+        let kind = must[rng.below(3)]
+        let _ = stand_on_cloth(mut p, mut rng, kind)
+    }
+    true
+}
+
+/// A way to visit every track point once in a scattered order, without listing them first.
+@derive(Copy)
+priv struct Walk { start: u64, stride: u64, count: u64 }
+
+priv fn any_order(track: core.Track, mut rng: std.rand.Rng) -> Walk {
+    let count = track.points.len()
+    // A prime that doesn't divide the count reaches every point.
+    let primes: [u64; 6] = [31, 37, 41, 43, 47, 53]
+    let stride = primes[rng.below(6)]
+    Walk { start: rng.below(count), stride: if count % stride == 0 { 1u64 } else { stride }, count }
+}
+
+/// The `k`th point visited.
+priv fn step_of(w: Walk, k: u64) -> u64 { (w.start + k * w.stride) % w.count }
+
+priv fn either_side(mut rng: std.rand.Rng) -> f32 { if rng.below(2) == 0 { 1.0 } else { -1.0 } }
+
+priv fn on_cloth(l: core.Layout, mut rng: std.rand.Rng) -> math.Vec2 {
+    math.Vec2.new(rng.range_f32(MARGIN - l.half_x, l.half_x - MARGIN), rng.range_f32(MARGIN - l.half_z, l.half_z - MARGIN))
+}
+
+/// The tray and the milk lie on the cloth, close enough to the track to see the car in them.
+priv fn lay_mirror(mut p: Plan, mut rng: std.rand.Rng, kind: core.PropKind) -> bool {
+    let edge = p.l.track.width * 0.5
+    for tries in 0..240u32 {
+        let pos = on_cloth(p.l, mut rng)
+        let yaw = rng.range_f32(0.0, std.f32.TAU)
+        let spots = cover(kind, .Flat, pos, yaw, 1.0)
+        let nearest = std.f32.INFINITY
+        for s in spots {
+            let (near, _) = nearest_on_track(p.l.track, s.pos)
+            nearest = std.f32.min(nearest, near.distance(s.pos) - s.radius - edge)
+        }
+        if nearest > 0.0 && (nearest < 4.0 || tries > 120) && all_free(p, spots) {
+            draw(mut p, kind, pos, yaw, 1.0, core.WHITE)
+            p.l.mirror_zones.push(zone_of(kind, .Cloth, pos, yaw))
+            take(mut p, spots)
+            return true
+        }
+    }
+    false
+}
+
+/// A flat thing on the road, pointing along it: ramps and boosts on straights, butter in bends.
+/// `reach` is how far off the centre line it may lie, `landing` how many points behind it stay empty.
+priv fn lay_on_road(mut p: Plan, mut rng: std.rand.Rng, kind: core.PropKind, surface: core.SurfaceKind, reach: f32, landing: u64) -> bool {
+    let n = p.l.track.points.len()
+    let order = any_order(p.l.track, mut rng)
+    for limit in [STRAIGHT, GENTLE] {
+        for k in 0..order.count {
+            let i = step_of(order, k)
+            let bend = sharpest(p.bends, (i + n - 2) % n, 5 + landing)
+            let suits = if surface == .Butter { bend > STRAIGHT || limit == GENTLE } else { bend < limit }
+            if !suits { continue }
+            let pos = beside(p.l.track, i, rng.range_f32(-reach, reach))
+            let yaw = yaw_at(p.l.track, i)
+            let spots = cover(kind, .Flat, pos, yaw, 1.0)
+            for ahead in 0..landing {
+                spots.push(Spot { use: .Road, pos: p.l.track.points[(i + 3 + ahead) % n], radius: 2.2 })
+            }
+            if all_free(p, spots) {
+                draw(mut p, kind, pos, yaw, 1.0, core.WHITE)
+                p.l.zones.push(zone_of(kind, surface, pos, yaw))
+                take(mut p, spots)
+                return true
+            }
+        }
+    }
+    false
+}
+
+/// A fork from one side of the road and a knife from the other, one behind the other. Each reaches
+/// in almost to the corridor.
+priv fn stand_chicane(mut p: Plan, mut rng: std.rand.Rng) -> bool {
+    let n = p.l.track.points.len()
+    let first = either_side(mut rng)
+    let kinds: [core.PropKind; 2] = if rng.below(2) == 0 { [.Fork, .Knife] } else { [.Knife, .Fork] }
+    let order = any_order(p.l.track, mut rng)
+    for step in 0..order.count {
+        let i = step_of(order, step)
+        if sharpest(p.bends, i, CHICANE_STEP + 1) > GENTLE { continue }
+        let j = (i + CHICANE_STEP) % n
+        let a = cutlery(p.l.track, i, first, kinds[0])
+        let b = cutlery(p.l.track, j, -first, kinds[1])
+        if !all_free(p, cover(kinds[1], .Solid, b.pos, b.yaw, 1.0)) || !leaves_corridor(p.l.track, b) { continue }
+        let between = Spot { use: .Flat, pos: p.l.track.points[(i + CHICANE_STEP / 2) % n], radius: 2.0 }
+        if !is_free(p, between) || !stand(mut p, kinds[0], a.pos, a.yaw, 1.0, core.WHITE) { continue }
+        // Nothing but the first piece has been added since the checks, and that one is far enough.
+        if !stand(mut p, kinds[1], b.pos, b.yaw, 1.0, core.WHITE) { return false }
+        p.spots.push(between)
+        return true
+    }
+    false
+}
+
+/// Where a fork or knife lies to reach into the road at track point `i` from `side`.
+priv fn cutlery(track: core.Track, i: u64, side: f32, kind: core.PropKind) -> core.Collider {
+    let size = core.prop_size(kind)
+    let (lean, across) = std.f32.sin_cos(CHICANE_LEAN)
+    let inwards = core.ground(core.forward(yaw_at(track, i) - side * (std.f32.HALF_PI - CHICANE_LEAN)))
+    let off = CORRIDOR + 0.1 + size.z * across + size.x * lean
+    collider_of(kind, beside(track, i, side * off), core.yaw_of(inwards), 1.0)
+}
+
+/// The honey jar beside the road, with its spill.
+priv fn stand_honey(mut p: Plan, mut rng: std.rand.Rng) -> bool {
+    let size = core.prop_size(.HoneyJar)
+    let spill = core.prop_size(.HoneySpill)
+    let order = any_order(p.l.track, mut rng)
+    for step in 0..order.count {
+        let i = step_of(order, step)
+        let pos = beside(p.l.track, i, either_side(mut rng) * (p.l.track.width * 0.5 + size.x + rng.range_f32(0.5, 5.0)))
+        let yaw = rng.range_f32(0.0, std.f32.TAU)
+        // The jar stands on the near end of its spill, which hides the seam.
+        let runs_to = pos.add(core.ground(core.forward(yaw)).scale(size.x + spill.z - 0.4))
+        let spots = cover(.HoneySpill, .Flat, runs_to, yaw, 1.0)
+        let (near, _) = nearest_on_track(p.l.track, runs_to)
+        if near.distance(runs_to) < p.l.track.width * 0.5 + spill.x || !all_free(p, spots) { continue }
+        if stand(mut p, .HoneyJar, pos, yaw, 1.0, core.WHITE) {
+            draw(mut p, .HoneySpill, runs_to, yaw, 1.0, core.WHITE)
+            take(mut p, spots)
+            return true
+        }
+    }
+    false
+}
+
+/// A shaker or glass at the edge of the road, some of them a little way into it.
+priv fn stand_at_edge(mut p: Plan, mut rng: std.rand.Rng, kind: core.PropKind) -> bool {
+    let order = any_order(p.l.track, mut rng)
+    for step in 0..order.count {
+        let i = step_of(order, step)
+        let scale = rng.range_f32(0.9, 1.15)
+        let off = p.l.track.width * 0.5 + core.prop_size(kind).x * scale + rng.range_f32(-0.7, 1.4)
+        let pos = beside(p.l.track, i, either_side(mut rng) * off)
+        if stand(mut p, kind, pos, rng.range_f32(0.0, std.f32.TAU), scale, tint_for(kind, mut rng)) { return true }
+    }
+    false
+}
+
+/// A shaker or glass away from the road.
+priv fn stand_on_cloth(mut p: Plan, mut rng: std.rand.Rng, kind: core.PropKind) -> bool {
+    for _ in 0..40u32 {
+        let pos = on_cloth(p.l, mut rng)
+        let (near, _) = nearest_on_track(p.l.track, pos)
+        if near.distance(pos) < p.l.track.width { continue }
+        if stand(mut p, kind, pos, rng.range_f32(0.0, std.f32.TAU), rng.range_f32(0.9, 1.25), tint_for(kind, mut rng)) { return true }
+    }
+    false
+}
+
+/// Glasses come in pale colours; other things keep their own.
+priv fn tint_for(kind: core.PropKind, mut rng: std.rand.Rng) -> math.Vec3 {
+    if kind != .Glass { return core.WHITE }
+    let tints: [math.Vec3; 5] = [core.WHITE, core.MINT, core.SKY, core.BLUSH, core.LILAC]
+    core.WHITE.lerp(tints[rng.below(5)], 0.6)
+}
+
+/// A patch of five to seven sugar cubes, on the road or on the cloth.
+priv fn drop_sugar(mut p: Plan, mut rng: std.rand.Rng, on_road: bool) -> bool {
+    let size: f32 = 1.35
+    let order = any_order(p.l.track, mut rng)
+    for step in 0..order.count {
+        let i = step_of(order, step)
+        let pos = if on_road { beside(p.l.track, i, rng.range_f32(-1.8, 1.8)) } else { on_cloth(p.l, mut rng) }
+        let patch = Spot { use: .Flat, pos, radius: size + 0.75 }
+        if !is_free(p, patch) { continue }
+        let turn = rng.range_f32(0.0, std.f32.TAU)
+        drop(mut p, .SugarCube, pos, turn)
+        for k in 0..4 + rng.below(3) {
+            let out = core.forward(turn + k.to_f32() / 6.0 * std.f32.TAU).scale(size)
+            drop(mut p, .SugarCube, pos.add(core.ground(out)), turn + rng.range_f32(-0.4, 0.4))
+        }
+        p.spots.push(patch)
+        return true
+    }
+    false
+}
+
+/// A line of olives that weaves along the road.
+priv fn drop_olives(mut p: Plan, mut rng: std.rand.Rng) -> bool {
+    let n = p.l.track.points.len()
+    let count = 6 + rng.below(3)
+    let weave = either_side(mut rng) * rng.range_f32(0.8, 1.8)
+    let order = any_order(p.l.track, mut rng)
+    for step in 0..order.count {
+        let i = step_of(order, step)
+        let trail: Vec<Spot> = []
+        for k in 0..count {
+            let side = weave * std.f32.sin(k.to_f32() * 0.8)
+            trail.push(Spot { use: .Flat, pos: beside(p.l.track, (i + k) % n, side), radius: core.prop_size(.Olive).x })
+        }
+        if all_free(p, trail) {
+            for s in trail { drop(mut p, .Olive, s.pos, rng.range_f32(0.0, std.f32.TAU)) }
+            take(mut p, trail)
+            return true
+        }
+    }
+    false
+}
+
+/// A tomato in a bend, towards the outside, where a drifting car sweeps it off.
+priv fn drop_tomato(mut p: Plan, mut rng: std.rand.Rng) -> bool {
+    let order = any_order(p.l.track, mut rng)
+    for step in 0..order.count {
+        let i = step_of(order, step)
+        let bend = p.bends[i]
+        if bend.abs() < STRAIGHT { continue }
+        let pos = beside(p.l.track, i, -std.f32.signum(bend) * rng.range_f32(0.8, 2.6))
+        let spot = Spot { use: .Flat, pos, radius: core.prop_size(.Tomato).x }
+        if !is_free(p, spot) { continue }
+        drop(mut p, .Tomato, pos, rng.range_f32(0.0, std.f32.TAU))
+        p.spots.push(spot)
+        return true
+    }
+    false
+}
+
+priv fn drop(mut p: Plan, kind: core.PropKind, pos: math.Vec2, yaw: f32) {
+    p.l.dyn_props.push(core.DynProp {
+        kind
+        pos: core.lift(pos, 0.0)
+        vel: math.Vec3.ZERO
+        yaw
+        roll: 0.0
+        radius: core.prop_size(kind).x
+        mass: match kind {
+            .Tomato => 0.35
+            .Olive => 0.06
+            _ => 0.1
+        }
+        awake: false
+    })
+}

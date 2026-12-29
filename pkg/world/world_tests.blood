@@ -1,37 +1,401 @@
 namespace world
 
-test "a table has six stations with their dishes, off the edge and off the track" {
-    let l = generate(1)
-    assert l.stations.len() == 6
-    for s in l.stations {
-        assert station_at(l, s.pos) == .Some(s.section)
-        assert s.pos.x.abs() < l.half_x - 4.0 && s.pos.y.abs() < l.half_z - 4.0
-        let (near, _) = nearest_on_track(l.track, s.pos)
-        assert near.distance(s.pos) < s.radius
-        let dish = core.station_prop(s.section)
-        assert near.distance(s.pos) > l.track.width * 0.5 + core.prop_size(dish).x
+
+/// `assert` with the seed and the rule in the message.
+fn check(seed: u64, rule: str, ok: bool) needs { std.test.Asserts } {
+    if !ok { std.r#test.assert_eq("seed $seed: $rule", ok, true) }
+}
+
+/// Distance from `p` to the surface of `c`, 0 inside it.
+fn gap_to(c: core.Collider, p: math.Vec2) -> f32 {
+    match c.shape {
+        .Circle => std.f32.max(c.pos.distance(p) - c.radius, 0.0)
+        .Box => {
+            let local = core.to_local(p, c.pos, c.yaw)
+            local.distance(local.clamp(c.half.neg(), c.half))
+        }
     }
 }
 
-test "the car starts clear of colliders and stations" {
-    let l = generate(0)
-    assert station_at(l, l.spawn) == .None
-    for c in l.colliders { assert c.pos.distance(l.spawn) > c.radius + core.CAR_RADIUS }
+fn track_length(t: core.Track) -> f32 {
+    let n = t.points.len()
+    let sum: f32 = 0.0
+    for i in 0..n { sum += t.points[i].distance(t.points[(i + 1) % n]) }
+    sum
 }
 
-test "nearest_on_track faces along the loop" {
-    let l = generate(3)
+/// All of the loop's turning, left and right added up. An oval has one full turn.
+fn turning(t: core.Track) -> f32 {
+    let n = t.points.len()
+    let sum: f32 = 0.0
+    for i in 0..n {
+        let a = t.points[(i + 1) % n].sub(t.points[i])
+        let b = t.points[(i + 2) % n].sub(t.points[(i + 1) % n])
+        sum += std.f32.atan2(a.x * b.y - a.y * b.x, a.dot(b)).abs()
+    }
+    sum
+}
+
+fn count(l: core.Layout, kind: core.PropKind) -> u64 { l.statics.filter { p => p.kind == kind }.len() }
+
+fn count_dyn(l: core.Layout, kind: core.PropKind) -> u64 { l.dyn_props.filter { d => d.kind == kind }.len() }
+
+fn count_zones(l: core.Layout, kind: core.SurfaceKind) -> u64 { l.zones.filter { z => z.kind == kind }.len() }
+
+/// Whether something of `kind` is drawn exactly where a zone lies.
+fn drawn_at(l: core.Layout, kind: core.PropKind, z: core.SurfaceZone) -> bool {
+    let size = core.prop_size(kind)
+    for p in l.statics {
+        let fits = (z.half.x - size.x * p.scale).abs() < 0.001 && (z.half.y - size.z * p.scale).abs() < 0.001
+        if p.kind == kind && core.ground(p.pos) == z.pos && p.yaw == z.yaw && fits { return true }
+    }
+    false
+}
+
+fn check_track(l: core.Layout) needs { std.test.Asserts } {
+    let seed = l.seed
+    let n = l.track.points.len()
+    let length = track_length(l.track)
+    check(seed, "track is 180 to 330 long", length >= 180.0 && length <= 330.0)
+    let step = length / n.to_f32()
+    let reach = l.track.width * 0.5
+    for i in 0..n {
+        let a = l.track.points[i]
+        let b = l.track.points[(i + 1) % n]
+        let c = l.track.points[(i + 2) % n]
+        check(seed, "track is closed and evenly spaced", (a.distance(b) - step).abs() < step * 0.05)
+        check(seed, "track is on the table", a.x.abs() + reach < l.half_x - 1.0 && a.y.abs() + reach < l.half_z - 1.0)
+        // The turn between two steps is the step over the radius.
+        let turn = b.sub(a).normalize_or_zero().dot(c.sub(b).normalize_or_zero())
+        check(seed, "no bend is tighter than 8 units", turn > std.f32.cos(step / 8.0))
+    }
+    for i in 0..n {
+        // Each step is at most 1.05 `step`, so a wide gap clears the points after it too.
+        let j = i + (24.0 / step).to_u64()
+        while j < n {
+            let spare = l.track.points[i].distance(l.track.points[j]) - l.track.width - 3.0
+            if (n - (j - i)).to_f32() * step > 24.0 { check(seed, "track keeps clear of itself", spare > 0.0) }
+            j += 1 + (spare / (step * 1.05)).to_u64()
+        }
+    }
+}
+
+fn check_stations(l: core.Layout) needs { std.test.Asserts } {
+    let seed = l.seed
+    check(seed, "six stations", l.stations.len() == 6)
+    let seen: u32 = 0
+    let outside: u32 = 0
+    for i in 0..l.stations.len() {
+        let s = l.stations[i]
+        seen |= 1u32 << s.section
+        check(seed, "station_at finds it", station_at(l, s.pos) == .Some(s.section))
+        check(seed, "station inside the margin", s.pos.x.abs() <= l.half_x - 4.0 && s.pos.y.abs() <= l.half_z - 4.0)
+        for j in (i + 1)..l.stations.len() {
+            check(seed, "stations 18 apart", s.pos.distance(l.stations[j].pos) >= 18.0)
+        }
+        let (near, yaw) = nearest_on_track(l.track, s.pos)
+        let off = near.distance(s.pos)
+        let dish = core.station_prop(s.section)
+        check(seed, "station within 1.5 widths of the track", off <= l.track.width * 1.5)
+        check(seed, "the centre line passes through the station", off < s.radius)
+        check(seed, "the dish is off the track", off > l.track.width * 0.5 + core.prop_size(dish).x)
+        check(seed, "one dish of each kind", count(l, dish) == 1)
+        check(seed, "the dish faces the track", near.sub(s.pos).normalize_or_zero().dot(core.ground(core.forward(s.yaw))) > 0.9)
+        for p in l.statics {
+            if p.kind == dish { check(seed, "the dish is at its station", core.ground(p.pos) == s.pos) }
+        }
+        if core.to_local(s.pos, near, yaw).x > 0.0 { outside += 1 }
+    }
+    check(seed, "sections 0 to 5 once each", seen == 0b111111)
+    check(seed, "three stations on each side", outside == 3)
+}
+
+fn check_solids(l: core.Layout) needs { std.test.Asserts } {
+    let seed = l.seed
+    let step = l.track.points[0].distance(l.track.points[1])
+    for c in l.colliders {
+        check(seed, "nothing solid near the start", gap_to(c, l.spawn) >= 6.0)
+        for s in l.stations {
+            check(seed, "only the dish is solid in a station", c.pos == s.pos || gap_to(c, s.pos) >= s.radius)
+        }
+        // `check_track` has shown the steps to be even, so a far point rules out the next few too.
+        let reach = std.f32.max(c.radius, c.half.length()) + 2.0
+        let i: u64 = 0
+        while i < l.track.points.len() {
+            let spare = l.track.points[i].distance(c.pos) - reach
+            if spare < 0.0 { check(seed, "the centre line is clear", gap_to(c, l.track.points[i]) >= core.CAR_RADIUS + 0.4) }
+            i += 1 + (spare / (step * 1.1)).to_u64()
+        }
+        let owners: u32 = 0
+        for p in l.statics {
+            if p.pos.x == c.pos.x && p.pos.z == c.pos.y { owners += 1 }
+        }
+        check(seed, "every collider has something to see", owners == 1)
+    }
+    for p in l.statics {
+        let flat = p.kind is .Butter | .Spoon | .BoostStrip | .Tray | .MilkPuddle | .StartLine | .HoneySpill
+        let solid: u32 = 0
+        for c in l.colliders {
+            if p.pos.x == c.pos.x && p.pos.z == c.pos.y { solid += 1 }
+        }
+        check(seed, "solid things have a collider and flat ones none", solid == if flat { 0u32 } else { 1u32 })
+        check(seed, "statics inside the margin", p.pos.x.abs() <= l.half_x - 4.0 && p.pos.z.abs() <= l.half_z - 4.0)
+        check(seed, "statics stand on the table", p.pos.y == 0.0 && p.scale > 0.5)
+    }
+    // A car can pass between any two solids, so there is nowhere to get wedged.
+    for i in 0..l.colliders.len() {
+        for j in (i + 1)..l.colliders.len() {
+            let a = l.colliders[i]
+            let b = l.colliders[j]
+            let reach = if b.shape == .Circle { b.radius } else { b.half.length() }
+            if gap_to(a, b.pos) - reach < core.CAR_RADIUS * 2.0 {
+                // Close by the rough measure, so walk along the longer axis of `b`.
+                for k in 0..=8u32 {
+                    let along = (k.to_f32() / 4.0 - 1.0) * b.half.y
+                    let thick = if b.shape == .Circle { b.radius } else { b.half.x }
+                    let at = if b.shape == .Circle { b.pos } else { core.from_local(math.Vec2.new(0.0, along), b.pos, b.yaw) }
+                    check(seed, "a car fits between solids", gap_to(a, at) - thick >= core.CAR_RADIUS * 2.0)
+                }
+            }
+        }
+    }
+}
+
+fn check_zones(l: core.Layout) needs { std.test.Asserts } {
+    let seed = l.seed
+    check(seed, "butter", count_zones(l, .Butter) >= 1 && count(l, .Butter) == count_zones(l, .Butter))
+    check(seed, "boost", count_zones(l, .Boost) >= 2 && count(l, .BoostStrip) == count_zones(l, .Boost))
+    check(seed, "ramp", count_zones(l, .Ramp) >= 1 && count(l, .Spoon) == count_zones(l, .Ramp))
+    for z in l.zones {
+        let kind: core.PropKind = match z.kind {
+            .Butter => .Butter
+            .Boost => .BoostStrip
+            .Ramp => .Spoon
+            .Cloth | .Track => .Table
+        }
+        check(seed, "every zone is drawn at its own size", drawn_at(l, kind, z))
+        let (near, yaw) = nearest_on_track(l.track, z.pos)
+        check(seed, "zones are on the track", near.distance(z.pos) < l.track.width * 0.5)
+        check(seed, "zones point along the track", core.forward(yaw).dot(core.forward(z.yaw)) > 0.97)
+        check(seed, "zones keep out of stations", station_at(l, z.pos) == .None)
+    }
+    check(seed, "two mirrors", l.mirror_zones.len() == 2)
+    check(seed, "the tray mirrors", drawn_at(l, .Tray, l.mirror_zones[0]))
+    check(seed, "the milk mirrors", drawn_at(l, .MilkPuddle, l.mirror_zones[1]))
+}
+
+fn check_toys(l: core.Layout) needs { std.test.Asserts } {
+    let seed = l.seed
+    check(seed, "sugar cubes", count_dyn(l, .SugarCube) >= 5)
+    check(seed, "olives", count_dyn(l, .Olive) >= 5)
+    check(seed, "tomatoes", count_dyn(l, .Tomato) >= 1)
+    check(seed, "not too many toys", l.dyn_props.len() <= 60)
+    check(seed, "fork and knife", count(l, .Fork) >= 1 && count(l, .Knife) >= 1)
+    check(seed, "shakers and glasses", count(l, .Salt) >= 1 && count(l, .Pepper) >= 1 && count(l, .Glass) >= 1)
+    for i in 0..l.dyn_props.len() {
+        let d = l.dyn_props[i]
+        let at = core.ground(d.pos)
+        check(seed, "toys on the table", at.x.abs() < l.half_x - 2.0 && at.y.abs() < l.half_z - 2.0)
+        check(seed, "toys start at rest", !d.awake && d.vel == math.Vec3.ZERO && d.mass > 0.0)
+        check(seed, "toys have their mesh's size", d.radius == core.prop_size(d.kind).x)
+        check(seed, "toys leave the start clear", at.distance(l.spawn) > 4.0)
+        for c in l.colliders {
+            let near = c.radius + c.half.length() + d.radius
+            if c.pos.distance_sq(at) < near * near { check(seed, "toys are outside solids", gap_to(c, at) >= d.radius) }
+        }
+        for j in (i + 1)..l.dyn_props.len() {
+            let e = l.dyn_props[j]
+            let apart = d.radius + e.radius
+            if d.pos.distance_sq(e.pos) < apart * apart { check(seed, "toys don't overlap", false) }
+        }
+    }
+    check(seed, "a honey jar", count(l, .HoneyJar) == 1 && count(l, .HoneySpill) == 1)
+    let jar = l.statics.filter { p => p.kind == .HoneyJar }[0].pos
+    let spill = l.statics.filter { p => p.kind == .HoneySpill }[0].pos
+    check(seed, "honey spilt beside its jar", jar.distance(spill) < 4.0)
+}
+
+fn check_start(l: core.Layout) needs { std.test.Asserts } {
+    let seed = l.seed
     let (at, yaw) = nearest_on_track(l.track, l.spawn)
-    assert at.distance(l.spawn) < 0.001
-    assert core.forward(yaw).dot(core.forward(l.spawn_yaw)) > 0.99
+    check(seed, "the start is on the track", at.distance(l.spawn) < 0.001)
+    check(seed, "the car faces along the loop", core.forward(yaw).dot(core.forward(l.spawn_yaw)) > 0.99)
+    check(seed, "the start is outside stations", station_at(l, l.spawn) == .None)
+    let lines = l.statics.filter { p => p.kind == .StartLine }
+    check(seed, "one start line at the spawn", lines.len() == 1 && core.ground(lines[0].pos) == l.spawn && lines[0].yaw == l.spawn_yaw)
 }
 
-test "honey is spilt beside a honey jar" {
-    let l = generate(1)
-    let spills = l.statics.filter { p => p.kind == .HoneySpill }
-    let jars = l.statics.filter { p => p.kind == .HoneyJar }
-    assert spills.len() == 1
-    let near = false
-    for jar in jars { near = near || jar.pos.distance(spills[0].pos) < 4.0 }
-    assert near
+fn check_table(seed: u64) needs { std.test.Asserts } {
+    let l = generate(seed)
+    check(seed, "the loop has curves both ways", turning(l.track) > std.f32.TAU + 1.2)
+    check_layout(l, seed)
+}
+
+fn check_layout(l: core.Layout, seed: u64) needs { std.test.Asserts } {
+    check(seed, "the seed and table size", l.seed == seed && l.half_x == core.TABLE_HALF_X && l.half_z == core.TABLE_HALF_Z)
+    check_track(l)
+    check_stations(l)
+    check_solids(l)
+    check_zones(l)
+    check_toys(l)
+    check_start(l)
+}
+
+/// The property test, in parts: the VM limits the steps of one test and runs tests side by side.
+fn check_tables(from: u64, to: u64) needs { std.test.Asserts } {
+    for seed in from..to { check_table(seed) }
+}
+
+test "seeds 0 to 9 give fair tables" { check_tables(0, 10) }
+
+test "seeds 10 to 19 give fair tables" { check_tables(10, 20) }
+
+test "seeds 20 to 29 give fair tables" { check_tables(20, 30) }
+
+test "seeds 30 to 39 give fair tables" { check_tables(30, 40) }
+
+test "seeds 40 to 49 give fair tables" { check_tables(40, 50) }
+
+test "seeds 50 to 59 give fair tables" { check_tables(50, 60) }
+
+test "seeds 60 to 69 give fair tables" { check_tables(60, 70) }
+
+test "seeds 70 to 79 give fair tables" { check_tables(70, 80) }
+
+test "seeds 80 to 89 give fair tables" { check_tables(80, 90) }
+
+test "seeds 90 to 99 give fair tables" { check_tables(90, 100) }
+
+test "seeds 100 to 109 give fair tables" { check_tables(100, 110) }
+
+test "seeds 110 to 119 give fair tables" { check_tables(110, 120) }
+
+test "seeds 120 to 129 give fair tables" { check_tables(120, 130) }
+
+test "seeds 130 to 139 give fair tables" { check_tables(130, 140) }
+
+test "seeds 140 to 149 give fair tables" { check_tables(140, 150) }
+
+test "seeds 150 to 159 give fair tables" { check_tables(150, 160) }
+
+test "seeds 160 to 169 give fair tables" { check_tables(160, 170) }
+
+test "seeds 170 to 179 give fair tables" { check_tables(170, 180) }
+
+test "seeds 180 to 189 give fair tables" { check_tables(180, 190) }
+
+test "seeds 190 to 199 give fair tables" { check_tables(190, 200) }
+
+test "the largest seed gives a fair table" { check_table(18446744073709551615) }
+
+test "the plain oval a seed falls back to gives fair tables" {
+    let laid: u32 = 0
+    for seed in 0..8u64 {
+        let rng = std.rand.seeded(seed)
+        if lay_table(seed, plain_track(), mut rng) is .Some(l) {
+            check_layout(l, seed)
+            laid += 1
+        }
+    }
+    assert laid >= 4
+}
+
+test "the same seed gives the same table" {
+    for seed in [0u64, 7, 18446744073709551615] {
+        let a = generate(seed)
+        let b = generate(seed)
+        assert a.seed == b.seed && a.half_x == b.half_x && a.half_z == b.half_z
+        assert a.spawn == b.spawn && a.spawn_yaw == b.spawn_yaw
+        assert a.track.width == b.track.width && a.track.points.len() == b.track.points.len()
+        for i in 0..a.track.points.len() { assert a.track.points[i] == b.track.points[i] }
+        assert a.stations.len() == b.stations.len()
+        for i in 0..a.stations.len() {
+            let (s, t) = (a.stations[i], b.stations[i])
+            assert s.section == t.section && s.pos == t.pos && s.radius == t.radius && s.yaw == t.yaw
+        }
+        assert a.statics.len() == b.statics.len()
+        for i in 0..a.statics.len() {
+            let (p, q) = (a.statics[i], b.statics[i])
+            assert p.kind == q.kind && p.pos == q.pos && p.yaw == q.yaw && p.scale == q.scale && p.tint == q.tint
+        }
+        assert a.colliders.len() == b.colliders.len()
+        for i in 0..a.colliders.len() {
+            let (c, d) = (a.colliders[i], b.colliders[i])
+            assert c.shape == d.shape && c.pos == d.pos && c.radius == d.radius
+            assert c.half == d.half && c.yaw == d.yaw && c.height == d.height
+        }
+        assert a.zones.len() == b.zones.len() && a.mirror_zones.len() == b.mirror_zones.len()
+        for i in 0..a.zones.len() { assert same_zone(a.zones[i], b.zones[i]) }
+        for i in 0..a.mirror_zones.len() { assert same_zone(a.mirror_zones[i], b.mirror_zones[i]) }
+        assert a.dyn_props.len() == b.dyn_props.len()
+        for i in 0..a.dyn_props.len() {
+            let (d, e) = (a.dyn_props[i], b.dyn_props[i])
+            assert d.kind == e.kind && d.pos == e.pos && d.vel == e.vel && d.yaw == e.yaw && d.roll == e.roll
+            assert d.radius == e.radius && d.mass == e.mass && d.awake == e.awake
+        }
+    }
+}
+
+fn same_zone(a: core.SurfaceZone, b: core.SurfaceZone) -> bool {
+    a.kind == b.kind && a.pos == b.pos && a.half == b.half && a.yaw == b.yaw
+}
+
+test "neighbouring seeds give different loops" {
+    let a = generate(0)
+    for seed in 0..8u64 {
+        let b = generate(seed + 1)
+        let furthest: f32 = 0.0
+        for p in a.track.points {
+            let (near, _) = nearest_on_track(b.track, p)
+            furthest = std.f32.max(furthest, near.distance(p))
+        }
+        check(seed, "the next seed's loop runs elsewhere", furthest > 4.0)
+        a = b
+    }
+}
+
+/// A square loop with corners at 0 and 10, a point every unit, walked from the origin along +z.
+fn square() -> core.Track {
+    let points: Vec<math.Vec2> = []
+    for i in 0..10u32 { points.push(math.Vec2.new(0.0, i.to_f32())) }
+    for i in 0..10u32 { points.push(math.Vec2.new(i.to_f32(), 10.0)) }
+    for i in 0..10u32 { points.push(math.Vec2.new(10.0, 10.0 - i.to_f32())) }
+    for i in 0..10u32 { points.push(math.Vec2.new(10.0 - i.to_f32(), 0.0)) }
+    core.Track { points, width: 2.0 }
+}
+
+test "nearest_on_track finds points between the track's points" {
+    let (at, yaw) = nearest_on_track(square(), math.Vec2.new(-3.0, 4.3))
+    assert at.distance(math.Vec2.new(0.0, 4.3)) < 0.001
+    assert yaw.abs() < 0.001
+    // Across the seam between the last point and the first.
+    let (seam, back) = nearest_on_track(square(), math.Vec2.new(0.4, -2.0))
+    assert seam.distance(math.Vec2.new(0.4, 0.0)) < 0.001
+    assert core.forward(back).x < -0.7
+}
+
+test "nearest_on_track agrees with trying every point" {
+    let t = generate(4).track
+    for x in 0..13u32 {
+        for z in 0..9u32 {
+            let p = math.Vec2.new(x.to_f32() * 10.0 - 60.0, z.to_f32() * 10.0 - 40.0)
+            let best: f32 = 1000.0
+            for q in t.points { best = std.f32.min(best, q.distance(p)) }
+            let (at, _) = nearest_on_track(t, p)
+            assert at.distance(p) <= best + 0.001 && at.distance(p) > best - 1.0
+        }
+    }
+}
+
+test "nearest_on_track without a track gives the point back" {
+    let (at, yaw) = nearest_on_track(core.Track { points: [], width: 6.0 }, math.Vec2.new(3.0, 4.0))
+    assert at == math.Vec2.new(3.0, 4.0) && yaw == 0.0
+}
+
+test "station_at is none between stations" {
+    let l = generate(2)
+    assert station_at(l, l.spawn) == .None
+    let s = l.stations[0]
+    assert station_at(l, s.pos.add(math.Vec2.new(s.radius - 0.01, 0.0))) == .Some(s.section)
+    assert station_at(l, s.pos.add(math.Vec2.new(0.0, 200.0))) == .None
 }
