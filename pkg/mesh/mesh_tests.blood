@@ -1,26 +1,92 @@
 namespace mesh
 
-/// Every triangle's winding agrees with its first vertex's normal, and indices are in range.
+fn vec_at(m: core.MeshData, vertex: u32, offset: u64) -> math.Vec3 {
+    let i = vertex.to_u64() * core.VERTEX_FLOATS + offset
+    math.Vec3.new(m.verts[i], m.verts[i + 1], m.verts[i + 2])
+}
+
+fn vertex_count(m: core.MeshData) -> u64 { m.verts.len() / core.VERTEX_FLOATS }
+
+/// Whole vertices and triangles, indices in range, unit normals, and triangles that wind
+/// counter-clockwise seen from the side all three of their normals point to.
 fn well_formed(m: core.MeshData) -> bool {
-    let count = m.verts.len() / core.VERTEX_FLOATS
-    if m.verts.len() == 0 || m.verts.len() % core.VERTEX_FLOATS != 0 || m.indices.len() % 3 != 0 { return false }
+    if m.verts.len() == 0 || m.verts.len() % core.VERTEX_FLOATS != 0 { return false }
+    if m.indices.len() == 0 || m.indices.len() % 3 != 0 { return false }
     for i in m.indices {
-        if i.to_u64() >= count { return false }
+        if i.to_u64() >= vertex_count(m) { return false }
+    }
+    for v in 0..vertex_count(m) {
+        if (vec_at(m, v.to_u32(), 3).length() - 1.0).abs() > 0.01 { return false }
     }
     for t in 0..m.indices.len() / 3 {
         let a = vec_at(m, m.indices[t * 3], 0)
         let b = vec_at(m, m.indices[t * 3 + 1], 0)
         let c = vec_at(m, m.indices[t * 3 + 2], 0)
-        let n = vec_at(m, m.indices[t * 3], 3)
-        if (n.length() - 1.0).abs() > 0.01 { return false }
-        if b.sub(a).cross(c.sub(a)).dot(n) <= 0.0 { return false }
+        let face = b.sub(a).cross(c.sub(a))
+        for corner in 0..3u64 {
+            if face.dot(vec_at(m, m.indices[t * 3 + corner], 3)) <= 0.0 { return false }
+        }
     }
     true
 }
 
-fn vec_at(m: core.MeshData, vertex: u32, offset: u64) -> math.Vec3 {
-    let i = vertex.to_u64() * core.VERTEX_FLOATS + offset
-    math.Vec3.new(m.verts[i], m.verts[i + 1], m.verts[i + 2])
+/// A number for a position, equal for vertices less than about a thousandth apart.
+fn place_key(p: math.Vec3) -> u64 {
+    let x = std.f32.round(p.x * 500.0 + 100000.0).to_u64()
+    let y = std.f32.round(p.y * 500.0 + 100000.0).to_u64()
+    let z = std.f32.round(p.z * 500.0 + 100000.0).to_u64()
+    (x * 1000000 + y) * 1000000 + z
+}
+
+/// Every edge is walked once in each direction, so the surface has no holes.
+fn watertight(m: core.MeshData) -> bool {
+    let places: Map<u64, u64> = Map.new()
+    let ids: Vec<u64> = []
+    for v in 0..vertex_count(m) {
+        let key = place_key(vec_at(m, v.to_u32(), 0))
+        let id = places.get_cloned(key) ?? places.len()
+        places.insert(key, id)
+        ids.push(id)
+    }
+    let edges: Map<u64, u64> = Map.new()
+    for t in 0..m.indices.len() / 3 {
+        for corner in 0..3u64 {
+            let from = ids[m.indices[t * 3 + corner].to_u64()]
+            let to = ids[m.indices[t * 3 + (corner + 1) % 3].to_u64()]
+            let edge = from * 1000000 + to
+            let seen = edges.get_cloned(edge) ?? 0
+            edges.insert(edge, seen + 1)
+        }
+    }
+    for edge in edges.keys_view() {
+        let back = edge % 1000000 * 1000000 + edge / 1000000
+        if edges.get_cloned(edge) != edges.get_cloned(back) { return false }
+    }
+    true
+}
+
+/// The corners of the box around the mesh.
+fn bounds(m: core.MeshData) -> (math.Vec3, math.Vec3) {
+    let lo = vec_at(m, 0, 0)
+    let hi = lo
+    for v in 0..vertex_count(m) {
+        lo = lo.min(vec_at(m, v.to_u32(), 0))
+        hi = hi.max(vec_at(m, v.to_u32(), 0))
+    }
+    (lo, hi)
+}
+
+fn spans(m: core.MeshData, lo: math.Vec3, hi: math.Vec3) -> bool {
+    let (a, b) = bounds(m)
+    a.distance(lo) < 0.02 && b.distance(hi) < 0.02
+}
+
+/// A closed cup: up the outside, over the rim, down the inside.
+fn cup() -> Vec<math.Vec2> {
+    [
+        math.Vec2.new(0.0, 0.0), math.Vec2.new(1.0, 0.0), math.Vec2.new(1.2, 1.0),
+        math.Vec2.new(1.0, 1.0), math.Vec2.new(0.8, 0.2), math.Vec2.new(0.0, 0.2),
+    ]
 }
 
 test "box is well formed" {
@@ -28,13 +94,134 @@ test "box is well formed" {
     b.box(math.Vec3.new(1.0, 2.0, 3.0), math.Vec3.new(1.0, 2.0, 3.0), core.MINT)
     let m = b.finish()
     assert m.indices.len() == 36
-    assert well_formed(m)
+    assert well_formed(m) && watertight(m)
 }
 
 test "cylinder is well formed" {
     let b = MeshBuilder.new()
     b.cylinder(math.Vec3.ZERO, 1.0, 2.0, 12, core.MINT)
+    let m = b.finish()
+    assert well_formed(m) && watertight(m)
+}
+
+test "rounded box keeps its size and rounds its corners" {
+    let half = math.Vec3.new(1.0, 2.0, 3.0)
+    let center = math.Vec3.new(1.0, 2.0, 3.0)
+    let b = MeshBuilder.new()
+    b.rounded_box(center, half, 0.4, core.MINT)
+    let m = b.finish()
+    assert well_formed(m) && watertight(m)
+    assert spans(m, center.sub(half), center.add(half))
+    for v in 0..vertex_count(m) {
+        let p = vec_at(m, v.to_u32(), 0).sub(center).abs()
+        assert p.distance(half) > 0.25
+    }
+}
+
+test "rounded box takes any radius" {
+    for radius in [-1.0f32, 0.0, 0.02, 1.0, 50.0] {
+        let b = MeshBuilder.new()
+        b.rounded_box(math.Vec3.ZERO, math.Vec3.new(1.0, 0.5, 2.0), radius, core.MINT)
+        let m = b.finish()
+        assert well_formed(m) && watertight(m)
+        assert spans(m, math.Vec3.new(-1.0, -0.5, -2.0), math.Vec3.new(1.0, 0.5, 2.0))
+    }
+}
+
+test "sphere vertices lie on the sphere" {
+    let center = math.Vec3.new(1.0, 2.0, 3.0)
+    let b = MeshBuilder.new()
+    b.sphere(center, 1.5, 16, core.MINT)
+    let m = b.finish()
+    assert well_formed(m) && watertight(m)
+    for v in 0..vertex_count(m) {
+        let out = vec_at(m, v.to_u32(), 0).sub(center)
+        assert (out.length() - 1.5).abs() < 0.001
+        assert out.normalize_or_zero().distance(vec_at(m, v.to_u32(), 3)) < 0.01
+    }
+}
+
+test "ellipsoid fills its radii" {
+    let b = MeshBuilder.new()
+    b.ellipsoid(math.Vec3.ZERO, math.Vec3.new(1.0, 0.3, 2.0), 16, core.MINT)
+    let m = b.finish()
+    assert well_formed(m) && watertight(m)
+    assert spans(m, math.Vec3.new(-1.0, -0.3, -2.0), math.Vec3.new(1.0, 0.3, 2.0))
+}
+
+test "torus lies flat with a hole in the middle" {
+    let b = MeshBuilder.new()
+    b.torus(math.Vec3.new(0.0, 1.0, 0.0), 2.0, 0.5, 16, core.MINT)
+    let m = b.finish()
+    assert well_formed(m) && watertight(m)
+    assert spans(m, math.Vec3.new(-2.5, 0.5, -2.5), math.Vec3.new(2.5, 1.5, 2.5))
+    for v in 0..vertex_count(m) {
+        assert core.ground(vec_at(m, v.to_u32(), 0)).length() > 1.49
+    }
+}
+
+test "shapes survive too few segments" {
+    let b = MeshBuilder.new()
+    b.sphere(math.Vec3.ZERO, 1.0, 0, core.MINT)
+    b.torus(math.Vec3.ZERO, 2.0, 0.5, 1, core.MINT)
+    b.cylinder(math.Vec3.ZERO, 1.0, 1.0, 0, core.MINT)
+    b.lathe(cup(), 0, core.MINT)
     assert well_formed(b.finish())
+}
+
+test "lathe closes a profile that starts and ends on the axis" {
+    let b = MeshBuilder.new()
+    b.lathe(cup(), 12, core.MINT)
+    let m = b.finish()
+    assert well_formed(m) && watertight(m)
+    assert spans(m, math.Vec3.new(-1.2, 0.0, -1.2), math.Vec3.new(1.2, 1.0, 1.2))
+}
+
+test "lathe closes a ring profile" {
+    let b = MeshBuilder.new()
+    let ring = [
+        math.Vec2.new(1.0, 0.0), math.Vec2.new(2.0, 0.0), math.Vec2.new(2.0, 1.0),
+        math.Vec2.new(1.0, 1.0), math.Vec2.new(1.0, 0.0),
+    ]
+    b.lathe(ring, 12, core.MINT)
+    let m = b.finish()
+    assert well_formed(m) && watertight(m)
+}
+
+test "lathe keeps hard corners hard and smooths gentle ones" {
+    let hard = MeshBuilder.new()
+    hard.lathe([math.Vec2.new(1.0, 0.0), math.Vec2.new(1.0, 1.0), math.Vec2.new(0.0, 1.0)], 8, core.MINT)
+    let m = hard.finish()
+    for v in 0..vertex_count(m) {
+        let n = vec_at(m, v.to_u32(), 3)
+        assert n.y.abs() < 0.001 || n.y > 0.999
+    }
+    let gentle = MeshBuilder.new()
+    gentle.lathe([math.Vec2.new(1.0, 0.0), math.Vec2.new(1.0, 1.0), math.Vec2.new(0.9, 2.0)], 8, core.MINT)
+    // Three shared rings instead of two pairs.
+    assert vertex_count(gentle.finish()) == 27
+}
+
+test "lathe ignores empty and repeated points" {
+    let b = MeshBuilder.new()
+    b.lathe([], 12, core.MINT)
+    b.lathe([math.Vec2.ONE, math.Vec2.ONE], 12, core.MINT)
+    assert b.finish().indices.len() == 0
+    let c = MeshBuilder.new()
+    c.lathe([math.Vec2.ZERO, math.Vec2.X, math.Vec2.X, math.Vec2.ONE, math.Vec2.Y], 12, core.MINT)
+    let m = c.finish()
+    assert well_formed(m) && watertight(m)
+}
+
+test "a blob follows its outline" {
+    let b = MeshBuilder.new()
+    b.blob([math.Vec2.ZERO, math.Vec2.X, math.Vec2.ONE, math.Vec2.Y], 32, core.MINT) { a =>
+        1.0 + 0.3 * std.f32.cos(a)
+    }
+    let m = b.finish()
+    assert well_formed(m) && watertight(m)
+    let (lo, hi) = bounds(m)
+    assert (hi.z - 1.3).abs() < 0.01 && (lo.z + 0.7).abs() < 0.02
 }
 
 test "ribbon faces up and closes" {
@@ -48,4 +235,85 @@ test "ribbon faces up and closes" {
     assert m.indices.len() == 24
     assert well_formed(m)
     assert vec_at(m, 0, 0).distance(vec_at(m, 8, 0)) < 0.001
+}
+
+test "ribbon keeps its width in a corner and its uv follows distance" {
+    let b = MeshBuilder.new()
+    b.ribbon([math.Vec2.ZERO, math.Vec2.new(0.0, 9.0), math.Vec2.new(1.0, 9.0)], 0.5, 0.0, core.MINT)
+    let m = b.finish()
+    // The corner's two points are 0.25 from both lines, so 0.5 * sqrt(2) apart.
+    assert (vec_at(m, 2, 0).distance(vec_at(m, 3, 0)) - 0.7071).abs() < 0.001
+    assert (m.verts[2 * core.VERTEX_FLOATS + 7] - 0.9).abs() < 0.001
+}
+
+test "tube is closed, follows its path and tapers" {
+    let b = MeshBuilder.new()
+    let path = [math.Vec3.ZERO, math.Vec3.new(0.0, 1.0, 0.0), math.Vec3.new(1.0, 2.0, 0.0), math.Vec3.new(2.0, 2.0, 1.0)]
+    b.tube(path, 8, core.MINT) { t => 0.3 - 0.2 * t }
+    let m = b.finish()
+    assert well_formed(m) && watertight(m)
+    let (lo, hi) = bounds(m)
+    assert (lo.y + 0.3).abs() < 0.03 && hi.y < 2.2 && hi.z > 1.0
+}
+
+test "transform moves only what came after the mark" {
+    let b = MeshBuilder.new()
+    b.box(math.Vec3.ZERO, math.Vec3.ONE, core.MINT)
+    let from = b.mark()
+    b.sphere(math.Vec3.ZERO, 1.0, 12, core.MINT)
+    b.transform(from, math.Mat4.from_translation(math.Vec3.new(9.0, 0.0, 0.0)))
+    let m = b.finish()
+    assert spans(m, math.Vec3.splat(-1.0), math.Vec3.new(10.0, 1.0, 1.0))
+    assert vec_at(m, 0, 0).abs().distance(math.Vec3.ONE) < 0.001
+}
+
+test "transform keeps normals and winding right when it stretches or mirrors" {
+    for scale in [math.Vec3.new(3.0, 0.5, 1.0), math.Vec3.new(-1.0, 2.0, 1.0)] {
+        let b = MeshBuilder.new()
+        b.sphere(math.Vec3.ZERO, 1.0, 12, core.MINT)
+        b.rounded_box(math.Vec3.ZERO, math.Vec3.ONE, 0.3, core.MINT)
+        b.transform(0, math.Mat4.from_rotation_y(0.7).mul(math.Mat4.from_scale(scale)))
+        assert well_formed(b.finish())
+    }
+}
+
+test "merge appends another mesh" {
+    let other = MeshBuilder.new()
+    other.sphere(math.Vec3.ZERO, 1.0, 12, core.MINT)
+    let part = other.finish()
+    let b = MeshBuilder.new()
+    b.box(math.Vec3.ZERO, math.Vec3.ONE, core.MINT)
+    b.merge(part)
+    b.merge(part)
+    let m = b.finish()
+    assert vertex_count(m) == 24 + 2 * vertex_count(part)
+    assert well_formed(m) && watertight(m)
+}
+
+test "tint and paint colour what came after the mark" {
+    let b = MeshBuilder.new()
+    b.box(math.Vec3.ZERO, math.Vec3.ONE, core.WHITE)
+    let from = b.mark()
+    b.box(math.Vec3.ZERO, math.Vec3.ONE, core.WHITE)
+    b.tint(from, core.MINT)
+    b.paint(from) { p, c => if p.y > 0.0 { core.CORAL } else { c } }
+    let m = b.finish()
+    assert vec_at(m, 0, 8) == core.WHITE
+    for v in 24..48u32 {
+        let want = if vec_at(m, v, 0).y > 0.0 { core.CORAL } else { core.MINT }
+        assert vec_at(m, v, 8) == want
+    }
+}
+
+test "flow_uv runs u from +x to -x and v along +z" {
+    let b = MeshBuilder.new()
+    b.box(math.Vec3.new(5.0, 0.0, 5.0), math.Vec3.new(2.0, 1.0, 3.0), core.MINT)
+    b.flow_uv(0)
+    let m = b.finish()
+    for v in 0..vertex_count(m) {
+        let p = vec_at(m, v.to_u32(), 0)
+        let i = v * core.VERTEX_FLOATS
+        assert (m.verts[i + 6] - (7.0 - p.x) / 4.0).abs() < 0.001
+        assert (m.verts[i + 7] - (p.z - 2.0) / 6.0).abs() < 0.001
+    }
 }
