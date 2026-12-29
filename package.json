@@ -1,0 +1,11 @@
+{
+  "name": "breakfast-table",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node scripts/test.mjs",
+    "dev": "node scripts/serve.mjs 5173"
+  }
+}

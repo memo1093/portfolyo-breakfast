@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Breakfast Table</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <header id="hud">
+    <span><span id="progress">0 / 6</span> <span data-text="Discovered"></span></span>
+    <span>
+      <button id="lang" type="button">TR | EN</button>
+      <button id="open-list" type="button" data-text="ReadAsList">Read as list</button>
+    </span>
+  </header>
+  <p id="hint" data-text="HintKeys"></p>
+  <p id="toast" role="status" hidden></p>
+  <article id="card" hidden>
+    <h2></h2>
+    <div class="body"></div>
+  </article>
+  <section id="list" hidden>
+    <p id="crashed" hidden>
+      <span data-text="Crashed">The game could not run.</span>
+      <button id="reload" type="button" data-text="Reload">Reload</button>
+    </p>
+    <button id="close-list" type="button" data-text="CloseList">Back to the table</button>
+    <div id="entries"></div>
+  </section>
+  <script type="module" src="host.js"></script>
+</body>
+</html>
