@@ -8,8 +8,8 @@ namespace core
 /// Floats per mesh vertex: position 3, normal 3, uv 2, colour 3.
 pub const VERTEX_FLOATS: u64 = 11
 
-/// Floats per live particle: position 3, size 1, rgba 4.
-pub const PARTICLE_FLOATS: u64 = 8
+/// Floats per live particle: position 3, size 1, rgba 4, `ParticleKind.index` 1.
+pub const PARTICLE_FLOATS: u64 = 9
 
 pub struct MeshData {
     pub verts: Vec<f32>
@@ -43,15 +43,18 @@ pub enum PropKind {
     MilkPuddle
     HoneyJar
     StartLine
+    TeaSurface
+    HoneySpill
 }
 
-pub const PROP_KIND_COUNT: u32 = 25
+pub const PROP_KIND_COUNT: u32 = 27
 
 /// Every kind in `index` order, so `PROP_KINDS[k.index()] == k`.
-pub const PROP_KINDS: [PropKind; 25] = [
+pub const PROP_KINDS: [PropKind; 27] = [
     .Car, .Wheel, .Table, .Track, .EggPlate, .Pancakes, .ToastRack, .SpiceSet, .CerealBowl,
     .Teapot, .Salt, .Pepper, .Glass, .SugarCube, .Olive, .Tomato, .Butter, .Spoon, .BoostStrip,
     .Fork, .Knife, .Tray, .MilkPuddle, .HoneyJar, .StartLine,
+    .TeaSurface, .HoneySpill,
 ]
 
 /// The kind's mesh slot in the renderer.
@@ -82,6 +85,8 @@ pub fn PropKind.index(k: PropKind) -> u32 {
         .MilkPuddle => 22
         .HoneyJar => 23
         .StartLine => 24
+        .TeaSurface => 25
+        .HoneySpill => 26
     }
 }
 
@@ -191,7 +196,8 @@ pub struct DynProp {
 }
 
 /// A whole table. `statics` holds everything drawn that never moves (station dishes, obstacles,
-/// zone visuals, the start line) except the table and the track, which `app` draws itself.
+/// zone visuals, honey spills, the start line) except the table, the track and `TeaSurface`, which
+/// `app` draws itself.
 pub struct Layout {
     pub seed: u64
     pub half_x: f32
@@ -252,6 +258,22 @@ pub struct CameraState {
 
 @derive(Copy, Eq, Show)
 pub enum ParticleKind { Crumb, SugarDust, SkidPuff, Steam, Sparkle, Poof }
+
+pub const PARTICLE_KIND_COUNT: u32 = 6
+
+/// Every particle kind in `index` order.
+pub const PARTICLE_KINDS: [ParticleKind; 6] = [.Crumb, .SugarDust, .SkidPuff, .Steam, .Sparkle, .Poof]
+
+pub fn ParticleKind.index(k: ParticleKind) -> u32 {
+    match k {
+        .Crumb => 0
+        .SugarDust => 1
+        .SkidPuff => 2
+        .Steam => 3
+        .Sparkle => 4
+        .Poof => 5
+    }
+}
 
 @derive(Copy)
 pub struct EmitRequest {

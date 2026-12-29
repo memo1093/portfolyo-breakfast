@@ -28,3 +28,16 @@ test "particles raised at the spawn move with the car, others stay" {
     assert emits[0].pos == math.Vec3.new(-20.0, 1.0, 9.0)
     assert emits[1].pos == fall
 }
+
+test "the tea lies in the teapot's cup, turned and scaled with it" {
+    let l = world.generate(1)
+    for p in mut l.statics { p.scale = 2.0 }
+    let statics = build_statics(l)
+    let tea = statics.filter { s => s.item.mesh == core.PropKind.TeaSurface.index() }
+    let pot = statics.filter { s => s.item.mesh == core.PropKind.Teapot.index() }
+    assert tea.len() == 1 && pot.len() == 1
+    assert tea[0].owner == pot[0].item.mesh
+    let cup = pot[0].item.model.transform_point3(core.TEA_OFFSET)
+    assert tea[0].item.model.transform_point3(math.Vec3.ZERO).distance(cup) < 0.001
+    assert tea[0].center.distance(cup) < 0.1
+}

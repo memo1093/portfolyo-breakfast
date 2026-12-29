@@ -33,6 +33,9 @@ const text = (ptr, len) => decoder.decode(bytes(ptr, len));
 const objects = [null];
 const free = [];
 
+// Uniform location handles by program handle; they go when the program does.
+const locations = new Map();
+
 function keep(object) {
   if (object === null) return 0;
   const handle = free.pop() ?? objects.length;
@@ -70,8 +73,16 @@ const glImports = {
     }
   },
   gl_use_program: (program) => gl.useProgram(at(program)),
-  gl_delete_program: (program) => gl.deleteProgram(drop(program)),
-  gl_get_uniform_location: (program, ptr, len) => keep(gl.getUniformLocation(at(program), text(ptr, len))),
+  gl_delete_program(program) {
+    for (const location of locations.get(program) ?? []) drop(location);
+    locations.delete(program);
+    gl.deleteProgram(drop(program));
+  },
+  gl_get_uniform_location(program, ptr, len) {
+    const location = keep(gl.getUniformLocation(at(program), text(ptr, len)));
+    if (location !== 0) locations.set(program, [...(locations.get(program) ?? []), location]);
+    return location;
+  },
   gl_uniform1i: (location, x) => gl.uniform1i(at(location), x),
   gl_uniform1f: (location, x) => gl.uniform1f(at(location), x),
   gl_uniform2f: (location, x, y) => gl.uniform2f(at(location), x, y),
@@ -288,8 +299,9 @@ async function start() {
 
   lang = startLang();
   document.documentElement.lang = lang === LANG_TR ? 'tr' : 'en';
-  fitCanvas();
+  const dpr = fitCanvas();
   game = wasm.game_init(startSeed(), lang, canvas.width, canvas.height);
+  wasm.game_resize(game, canvas.width, canvas.height, dpr);
   running = true;
 
   new ResizeObserver(() => {

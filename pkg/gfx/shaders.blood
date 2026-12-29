@@ -35,11 +35,14 @@ void main() {
 const PARTICLE_VS: str = r#"#version 300 es
 layout(location = 0) in vec4 a_pos_size;
 layout(location = 1) in vec4 a_color;
+layout(location = 2) in float a_kind;
 uniform mat4 u_view;
 uniform mat4 u_proj;
 out vec2 v_corner;
 out vec4 v_color;
+flat out float v_kind;
 void main() {
+    v_kind = a_kind;
     v_corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
     v_color = a_color;
     vec4 center = u_view * vec4(a_pos_size.xyz, 1.0);
@@ -52,6 +55,7 @@ const PARTICLE_FS: str = r#"#version 300 es
 precision highp float;
 in vec2 v_corner;
 in vec4 v_color;
+flat in float v_kind; // core.ParticleKind.index; the grey-box draws every kind alike
 out vec4 o_color;
 void main() {
     float soft = 1.0 - smoothstep(0.4, 1.0, length(v_corner));

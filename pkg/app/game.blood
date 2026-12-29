@@ -16,11 +16,17 @@ const RESPAWN_REACH: f32 = 4.0
 /// Frame times are averaged over this long at the start to choose the quality level.
 const PROBE_TIME: f32 = 2.0
 const SLOW_FRAME: f32 = 1.0 / 40.0
-const SMALL_SCREEN: u32 = 500
 
-/// A layout prop ready to draw, with the sphere that bounds it.
+/// Screens with a shorter side below this many CSS pixels, meaning phones, start at low quality.
+const SMALL_SCREEN: f32 = 500.0
+
+/// A layout prop ready to draw, with the sphere that bounds it. `offset` places a part, such as
+/// the tea, on the prop whose model is `base` and whose mesh is `owner`.
 priv struct Static {
     item: core.DrawItem
+    owner: u32
+    base: math.Mat4
+    offset: math.Vec3
     center: math.Vec3
     radius: f32
 }
@@ -38,6 +44,9 @@ pub struct Game {
     priv quality: core.Quality
     priv width: u32
     priv height: u32
+
+    /// Whether the page has said how large the screen is in CSS pixels.
+    priv sized: bool
     priv time: f32
     priv ambient_ticks: u32
     priv ambient_due: f32
@@ -60,7 +69,6 @@ priv fn new_game(seed: u64, lang: u32, w: u32, h: u32) -> Game needs { host.Gl, 
     // First, so the page has a list to show if anything after this fails.
     send_texts(lang)
     let layout = world.generate(seed)
-    let quality: core.Quality = if std.num.min(w, h) < SMALL_SCREEN { .Low } else { .High }
     let g = Game {
         lang
         statics: build_statics(layout)
@@ -69,10 +77,11 @@ priv fn new_game(seed: u64, lang: u32, w: u32, h: u32) -> Game needs { host.Gl, 
         cam: camera.new_camera(aspect_of(w, h))
         input: core.Input { steer: 0.0, throttle: 0.0, brake: 0.0, buttons: 0 }
         particles: fx.Particles.new(PARTICLE_CAPACITY)
-        renderer: gfx.Renderer.new(quality)
-        quality
+        renderer: gfx.Renderer.new(.High)
+        quality: .High
         width: w
         height: h
+        sized: false
         time: 0.0
         ambient_ticks: 0
         ambient_due: 0.0
@@ -126,11 +135,25 @@ priv fn regenerate(mut g: Game, seed: u64) needs { host.Gl, host.Ui } {
     send_progress(g)
 }
 
-priv fn resize(mut g: Game, w: u32, h: u32) needs { host.Gl } {
+/// `dpr` is buffer pixels per CSS pixel. The first call, right after `game_init`, also picks the
+/// starting quality.
+priv fn resize(mut g: Game, w: u32, h: u32, dpr: f32) needs { host.Gl } {
     g.width = w
     g.height = h
     g.cam.aspect = aspect_of(w, h)
     g.renderer.resize(w, h)
+    if g.sized { return }
+    g.sized = true
+    let density = if dpr > 0.0 { dpr } else { 1.0 }
+    if std.num.min(w, h).to_f32() / density < SMALL_SCREEN { lower_quality(mut g) }
+}
+
+priv fn lower_quality(mut g: Game) needs { host.Gl } {
+    if g.quality == .Low { return }
+    g.quality = .Low
+    gfx.Renderer.destroy(move g.renderer)
+    g.renderer = gfx.Renderer.new(.Low)
+    fill_renderer(mut g)
 }
 
 priv fn frame(mut g: Game, dt_seen: f32) needs { host.Gl, host.Ui } {
@@ -244,8 +267,6 @@ priv fn probe_quality(mut g: Game, dt: f32) needs { host.Gl } {
     g.probe_time += dt
     g.probe_frames += 1
     if g.probe_time >= PROBE_TIME && g.probe_time / g.probe_frames.to_f32() > SLOW_FRAME {
-        g.quality = .Low
-        g.renderer = gfx.Renderer.new(.Low)
-        fill_renderer(mut g)
+        lower_quality(mut g)
     }
 }

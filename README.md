@@ -64,3 +64,32 @@ Learned with Blood 0.0.26 on Windows.
 - `std.f32.clamp(x, lo, hi)` traps if `lo > hi`.
 - GLSL goes in `r#"..."#`. `#version 300 es` must come directly after the opening quote.
 - A function that calls the page needs `needs { host.Gl }`, and so does everything that calls it. Only `app`, `gfx` and `host` are allowed to.
+
+## Notes for specialists
+
+Findings from the Task 0 review, for whoever replaces each part. The plan's conventions list has the rest.
+
+**Shapes and art**
+
+- The grey-box teapot is a box with a separate cup, so the tea can be seen. The real mesh needs its cup at `core.TEA_OFFSET` too.
+
+**Car and camera**
+
+- Positive `pitch` puts the nose down, and positive `roll` lifts the car's left side. `app` tilts the wheels with the body.
+
+**Effects and renderer**
+
+- `host.Gl` was tried in a browser with depth textures (16, 24 and 32F), a shadow comparison, a colour and depth-renderbuffer framebuffer, polygon offset, colour mask and instanced quads. No calls are missing for those. A depth-only framebuffer needs no draw-buffer call.
+- `sampler2DShadow` needs `TEXTURE_COMPARE_MODE` set to `COMPARE_REF_TO_TEXTURE`, and its own `precision highp sampler2DShadow;` line. Filter 32F depth with `NEAREST`.
+- Whatever `Renderer.new` or `upload` creates, `Renderer.destroy` must delete. The smoke test counts.
+
+**Page**
+
+- `event.target.closest` in the key handler throws when the target is `window` or `document`.
+- Driving keys are ignored while a button or link has focus, so clicking a link in a card stops the car from driving away. Exempt only Space and Enter.
+- Ask for `alpha: false` in `getContext`. Blended pixels otherwise let the page's background through.
+- Setting the canvas size inside `ResizeObserver` may flicker, because it clears the frame just drawn. Setting a flag and resizing at the start of `tick` avoids that.
+- Without WebGL2 the list is empty, because the page stops before it loads the wasm. `game_init` fills the list before its first WebGL call, so it can be called with stub `gl_*` imports. With no wasm at all, the page needs text of its own.
+- In landscape on a phone (844×390) the card covers the car.
+- Keep the `game_resize` call right after `game_init`: it is how phones start at low quality.
+- Every import `pkg/host/host.blood` declares must stay in `host.js`; the smoke test checks.

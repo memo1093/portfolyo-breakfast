@@ -15,3 +15,11 @@ test "Material.index matches MATERIALS and is unique" {
         assert MATERIALS[i].index() < MATERIAL_COUNT
     }
 }
+
+test "ParticleKind.index matches PARTICLE_KINDS and is unique" {
+    assert PARTICLE_KINDS.len() == PARTICLE_KIND_COUNT.to_u64()
+    for i in 0..PARTICLE_KINDS.len() {
+        assert PARTICLE_KINDS[i].index().to_u64() == i
+        assert PARTICLE_KINDS[i].index() < PARTICLE_KIND_COUNT
+    }
+}

@@ -12,6 +12,9 @@ const listed = [];
 let progress = null;
 let handle = 0;
 let shadersFail = false;
+
+// WebGL objects created and not yet deleted.
+const live = new Set();
 let wasm = null;
 
 const count = (name) => calls.get(name) ?? 0;
@@ -32,12 +35,22 @@ const special = {
 };
 
 function stub(name) {
-  const make = name.startsWith('gl_create_') || name === 'gl_get_uniform_location';
   return (...args) => {
     calls.set(name, count(name) + 1);
     if (special[name]) return special[name](...args);
-    return make ? ++handle : 0;
+    if (name.startsWith('gl_delete_')) assert.ok(live.delete(args[0]), `${name} of an object that is not live`);
+    if (name === 'gl_get_uniform_location') return ++handle;
+    if (!name.startsWith('gl_create_')) return 0;
+    live.add(++handle);
+    return handle;
   };
+}
+
+// Specialists may not edit `host`, so every import it declares must exist on the page's side.
+const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
+const [declared, page] = await Promise.all([read('../pkg/host/host.blood'), read('../web/host.js')]);
+for (const [, name] of declared.matchAll(/= "((?:gl|ui)_\w+)"/g)) {
+  assert.match(page, new RegExp(`\\b${name}\\b`), `web/host.js lacks ${name}`);
 }
 
 const module = await WebAssembly.compile(await readFile(new URL('../web/breakfast.wasm', import.meta.url)));
@@ -89,11 +102,22 @@ for (const seed of [0n, 2n ** 64n - 1n]) {
   frame(game);
 }
 
-// A slow start makes the game rebuild its renderer at low quality.
-const slow = wasm.game_init(1n, 0, 1600, 900);
-const programs = count('gl_create_program');
-for (let i = 0; i < 40; i += 1) frame(slow, 0.1);
-assert.ok(count('gl_create_program') > programs, 'quality never dropped');
+// Low quality replaces the renderer and must not leak the old one. `play` drives a new game and
+// says whether that happened.
+function rebuilds(play) {
+  const slow = wasm.game_init(1n, 0, 1600, 900);
+  const programs = count('gl_create_program');
+  const objects = live.size;
+  play(slow);
+  const rebuilt = count('gl_create_program') > programs;
+  if (rebuilt) assert.ok(live.size <= objects, `${live.size - objects} WebGL objects leaked`);
+  return rebuilt;
+}
+const frames = (g, n, dt) => { for (let i = 0; i < n; i += 1) frame(g, dt); };
+assert.ok(rebuilds((g) => frames(g, 40, 0.1)), 'a slow start kept high quality');
+assert.ok(!rebuilds((g) => { wasm.game_resize(g, 1600, 900, 1); frames(g, 200, DT); }), 'a fast laptop lost high quality');
+assert.ok(rebuilds((g) => wasm.game_resize(g, 1688, 780, 2)), 'a phone started at high quality');
+assert.ok(!rebuilds((g) => { wasm.game_resize(g, 1600, 900, 1); wasm.game_resize(g, 400, 300, 1); }), 'a later resize changed the quality');
 
 // When the renderer can't start, the page still has the list to show.
 shadersFail = true;

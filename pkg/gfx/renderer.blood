@@ -40,8 +40,8 @@ pub fn Renderer.new(quality: core.Quality) -> Renderer needs { host.Gl } {
     let stride = core.PARTICLE_FLOATS.to_u32()
     attribute(0, 4, stride, 0)
     attribute(1, 4, stride, 4)
-    host.Gl.vertex_attrib_divisor(0, 1)
-    host.Gl.vertex_attrib_divisor(1, 1)
+    attribute(2, 1, stride, 8)
+    for i in 0..3u32 { host.Gl.vertex_attrib_divisor(i, 1) }
     host.Gl.bind_vertex_array(0)
     Renderer {
         quality
@@ -59,6 +59,15 @@ pub fn Renderer.new(quality: core.Quality) -> Renderer needs { host.Gl } {
         particle_array
         particle_buffer
     }
+}
+
+/// Deletes every WebGL object the renderer made.
+pub fn Renderer.destroy(move r: Renderer) needs { host.Gl } {
+    for m in r.meshes { delete_mesh(m) }
+    host.Gl.delete_program(r.mesh_program)
+    host.Gl.delete_program(r.particle_program)
+    host.Gl.delete_vertex_array(r.particle_array)
+    host.Gl.delete_buffer(r.particle_buffer)
 }
 
 /// Puts a mesh in `slot`, replacing what was there.

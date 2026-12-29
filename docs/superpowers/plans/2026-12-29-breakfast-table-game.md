@@ -70,8 +70,8 @@ VERTEX_FLOATS = 11                       // u64; pos3, normal3, uv2, color3
 MeshData   { verts: Vec<f32>, indices: Vec<u32> }
 PropKind   enum: Car, Wheel, Table, Track, EggPlate, Pancakes, ToastRack, SpiceSet, CerealBowl, Teapot,
                  Salt, Pepper, Glass, SugarCube, Olive, Tomato, Butter, Spoon, BoostStrip, Fork, Knife,
-                 Tray, MilkPuddle, HoneyJar, StartLine
-           PropKind.index(k) -> u32, PROP_KIND_COUNT: u32, PROP_KINDS: [PropKind; 25] in index order
+                 Tray, MilkPuddle, HoneyJar, StartLine, TeaSurface, HoneySpill
+           PropKind.index(k) -> u32, PROP_KIND_COUNT: u32, PROP_KINDS: [PropKind; 27] in index order
 Material   enum: Matte, Glossy, Glass, Cloth, Honey, Tea, BoostArrows, Mirror, Milk
            Material.index(m) -> u32, MATERIAL_COUNT: u32, MATERIALS: [Material; 9]
 DrawItem   { mesh: u32, material: Material, model: math.Mat4, tint: math.Vec3 }
@@ -91,8 +91,9 @@ CarState   { pos: Vec3, yaw: f32, pitch: f32, roll: f32, vel: Vec3, speed: f32, 
              drift: f32, surface: SurfaceKind, airborne: bool, falling: bool, respawned: bool }
 CameraState{ eye: Vec3, target: Vec3, fov_y: f32, aspect: f32, view: Mat4, proj: Mat4, view_proj: Mat4 }
 ParticleKind enum: Crumb, SugarDust, SkidPuff, Steam, Sparkle, Poof
+           ParticleKind.index(k) -> u32, PARTICLE_KIND_COUNT: u32, PARTICLE_KINDS: [ParticleKind; 6]
 EmitRequest{ kind: ParticleKind, pos: Vec3, vel: Vec3, count: u32 }
-PARTICLE_FLOATS = 8                      // u64; pos3, size, rgba
+PARTICLE_FLOATS = 9                      // u64; pos3, size, rgba, ParticleKind.index as f32
 Quality    enum: High, Low
 ```
 
@@ -102,6 +103,7 @@ Added in `core` so that packages built in parallel agree on sizes and directions
 prop_size(k: PropKind) -> Vec3           // half width, full height, half length at scale 1
 station_prop(section: u32) -> PropKind ; SECTION_COUNT = 6
 TABLE_HALF_X, TABLE_HALF_Z, TABLE_THICKNESS, MIRROR_Y, CAR_RADIUS, WHEEL_RADIUS, WHEEL_X, WHEEL_Z
+TEA_OFFSET: Vec3                         // middle of the tea in the teapot's cup, from the teapot's origin
 forward(yaw) -> Vec3 ; yaw_of(d: Vec2) -> f32 ; ground(p: Vec3) -> Vec2 ; lift(p: Vec2, y) -> Vec3
 to_local(p: Vec2, pos: Vec2, yaw) -> Vec2 ; from_local(l: Vec2, pos: Vec2, yaw) -> Vec2
 approach(rate, dt) -> f32 ; ease_in_out(t) ; ease_out(t) ; pastel colours (CREAM, PEACH, …)
@@ -135,6 +137,7 @@ fx.Particles.write(p, mut out: Vec<f32>)                            // appends P
 fx.ambient(l: core.Layout, time: f32, mut emits: Vec<core.EmitRequest>)   // steam etc.
 fx.mirror_view(cam: core.CameraState, plane_y: f32) -> core.CameraState
 gfx.Renderer.new(quality: core.Quality) -> Renderer needs { host.Gl }
+gfx.Renderer.destroy(move r) needs { host.Gl }                      // deletes everything the renderer made
 gfx.Renderer.upload(mut r, slot: u32, m: core.MeshData) needs { host.Gl }
 gfx.Renderer.resize(mut r, w: u32, h: u32) needs { host.Gl }
 gfx.Renderer.render(mut r, f: gfx.Frame) needs { host.Gl }
@@ -147,14 +150,14 @@ content.ui_text(key: content.UiKey, lang: u32) -> str ;  content.UI_KEYS: [UiKey
 Conventions the packages rely on:
 
 - **Axes:** y is up, the driving surface is y = 0, and a table `Vec2` is (x, z). Yaw 0 faces +z and grows towards +x, so turning right makes yaw smaller.
-- **Meshes** (Task 1) fit `core.prop_size`, stand on y = 0 over the origin and face +z, with counter-clockwise front faces. The wheel's axle lies along x. The table mesh is `TABLE_THICKNESS` tall; `app` lowers it so its top is y = 0. `app` places the four wheels, so the `Car` mesh has none.
-- **Layout** (Task 2): `statics` holds everything visible that never moves: each station's dish (`core.station_prop(section)`, at the station's `pos`), solid obstacles, the visuals of butter, boost, ramp and mirror zones, and `StartLine`. `app` adds the table, track, car, wheels and `dyn_props` itself. A dish appears once only: `app` finds it by its kind to make it bounce.
+- **Meshes** (Task 1) fit `core.prop_size`, stand on y = 0 over the origin and face +z, with counter-clockwise front faces. The wheel's axle lies along x. The table mesh is `TABLE_THICKNESS` tall; `app` lowers it so its top is y = 0. `app` places the four wheels, so the `Car` mesh has none. The `Teapot` mesh includes the cup, whose tea lies at `TEA_OFFSET` with the rim a little above it. `TeaSurface` is only the disc of tea (material `Tea`), and `HoneySpill` a flat puddle (material `Honey`); `HoneyJar` is `Glossy`.
+- **Layout** (Task 2): `statics` holds everything visible that never moves: each station's dish (`core.station_prop(section)`, at the station's `pos`), solid obstacles, the visuals of butter, boost, ramp and mirror zones, `HoneySpill` beside a `HoneyJar`, and `StartLine`. `app` adds the table, track, car, wheels, `dyn_props` and the `TeaSurface` in the teapot's cup itself. A dish appears once only: `app` finds it by its kind to make it bounce.
 - **Car** (Task 3): `BUTTON_RESET` and `BUTTON_HOP` are set only on the frame they were pressed. `car.step` puts a lost or reset car back at `spawn` and sets `respawned`. `app` knows which stations were visited, so it then moves the car to the track beside the last one, along with any particles requested within 4 units of `spawn` in that step. Positive `pitch` puts the nose down, positive `roll` lifts the car's left side, and the wheels tilt with the body. `DynProp.roll` turns a prop about its local x axis through its centre, `radius` above `pos`.
 - **Camera** (Task 3): `app` sets `cam.aspect`; `camera.update` must use it. When `car.respawned` is true, jump instead of easing.
 - **Effects** (Task 4): `app` calls `fx.ambient` 30 times per second of game time whatever the frame rate. `app` emits `Crumb` and `Sparkle` when a dish is found, and a `Sparkle` now and then over each undiscovered dish, because `fx.ambient` can't know which those are.
-- **Renderer** (Task 4): mesh slots are `PropKind.index` values. `items` holds what the main or the mirrored camera can see. `app` starts at `Low` on small screens and builds a new `Renderer` at `Low` if the first 2 seconds run below 40 fps.
+- **Renderer** (Task 4): mesh slots are `PropKind.index` values. `items` holds what the main or the mirrored camera can see. `app` starts at `High`. It drops to `Low` once if the first `game_resize` reports a screen under 500 CSS pixels on its shorter side, or if the first 2 seconds run below 40 fps: it calls `Renderer.destroy`, then `Renderer.new(.Low)` and uploads every mesh again. `destroy` must delete every WebGL object, which the smoke test checks. Extend `destroy` along with `new`.
 - **Interface text** (Task 5): `app` sends every entry of `UI_KEYS`, numbered by its place in the list, so keys can be added without touching `app`. `game_init` sends the texts and the list before its first WebGL call, so the list is there even if the renderer fails. `ToastFound` and `ToastAll` must stay. Keep `UI_KEYS` in `web/host.js` in the same order.
-- **Sizes** passed to `game_init` and `game_resize` are drawing-buffer pixels.
+- **Sizes** passed to `game_init` and `game_resize` are drawing-buffer pixels. The page calls `game_resize` right after `game_init`, and `dpr` is buffer pixels per CSS pixel.
 
 ## Review Focus
 
@@ -214,7 +217,7 @@ Conventions the packages rely on:
 
 **Consumes:** `core.DrawItem`, `Material`, `EmitRequest`, `CameraState`, `host.Gl`. **Produces:** real `fx.*`, full `gfx.Renderer`.
 
-- [ ] Tests first: pool never exceeds capacity and recycles oldest; each `ParticleKind` dies after its lifetime; `write` emits `8 × live` floats; `mirror_view` of a camera at height `h` over plane `y` has eye at `2y − h` and maps a point on the plane to the same clip position as the main view.
+- [ ] Tests first: pool never exceeds capacity and recycles oldest; each `ParticleKind` dies after its lifetime; `write` emits `PARTICLE_FLOATS × live` floats; `mirror_view` of a camera at height `h` over plane `y` has eye at `2y − h` and maps a point on the plane to the same clip position as the main view.
 - [ ] Particles: per-kind size/colour/gravity/drag curves, instanced soft quads; `fx.ambient` emits steam at Pancakes/Teapot and sparkles at undiscovered stations.
 - [ ] Renderer passes: shadow map (High) or blob shadows (Low) → mirrored scene into a half-res FBO with a clip plane → opaque → `Mirror`/`Milk` surfaces sampling the reflection with Fresnel and a gentle ripple → transparent `Glass` → particles. Toy shading per spec: half-Lambert, rim, pastel gradient background, vignette.
 - [ ] UV animation driven by `time` in the material shaders: `Honey` slow flow, `Tea` swirl, `BoostArrows` fast scroll, `Milk` ripple, steam sprite drift.

@@ -61,6 +61,7 @@ pub const R8: u32 = 0x8229
 pub const DEPTH_COMPONENT: u32 = 0x1902
 pub const DEPTH_COMPONENT16: u32 = 0x81A5
 pub const DEPTH_COMPONENT24: u32 = 0x81A6
+pub const DEPTH_COMPONENT32F: u32 = 0x8CAC
 
 pub const FRAMEBUFFER: u32 = 0x8D40
 pub const RENDERBUFFER: u32 = 0x8D41

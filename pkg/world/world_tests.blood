@@ -25,3 +25,13 @@ test "nearest_on_track faces along the loop" {
     assert at.distance(l.spawn) < 0.001
     assert core.forward(yaw).dot(core.forward(l.spawn_yaw)) > 0.99
 }
+
+test "honey is spilt beside a honey jar" {
+    let l = generate(1)
+    let spills = l.statics.filter { p => p.kind == .HoneySpill }
+    let jars = l.statics.filter { p => p.kind == .HoneyJar }
+    assert spills.len() == 1
+    let near = false
+    for jar in jars { near = near || jar.pos.distance(spills[0].pos) < 4.0 }
+    assert near
+}

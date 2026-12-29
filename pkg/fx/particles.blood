@@ -49,5 +49,6 @@ pub fn Particles.write(p: Particles, mut out: Vec<f32>) {
         out.push(core.CREAM.y)
         out.push(core.CREAM.z)
         out.push(0.7 * (1.0 - t))
+        out.push(core.ParticleKind.SkidPuff.index().to_f32())
     }
 }

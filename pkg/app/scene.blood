@@ -11,16 +11,25 @@ priv fn draw_item(kind: core.PropKind, model: math.Mat4, tint: math.Vec3) -> cor
 priv fn build_statics(l: core.Layout) -> Vec<Static> {
     let out: Vec<Static> = []
     for p in l.statics {
-        let size = core.prop_size(p.kind).scale(p.scale)
         let turn = math.Quat.from_rotation_y(p.yaw)
         let model = math.Mat4.from_scale_rotation_translation(math.Vec3.splat(p.scale), turn, p.pos)
-        out.push(Static {
-            item: draw_item(p.kind, model, p.tint)
-            center: p.pos.add(math.Vec3.new(0.0, size.y * 0.5, 0.0))
-            radius: math.Vec3.new(size.x, size.y * 0.5, size.z).length()
-        })
+        out.push(static_part(p, p.kind, model, math.Vec3.ZERO))
+        if p.kind == .Teapot { out.push(static_part(p, .TeaSurface, model, core.TEA_OFFSET)) }
     }
     out
+}
+
+/// `kind` drawn at `offset` on `p`, whose model is `base`.
+priv fn static_part(p: core.Placed, kind: core.PropKind, base: math.Mat4, offset: math.Vec3) -> Static {
+    let size = core.prop_size(kind)
+    Static {
+        item: draw_item(kind, base.mul(math.Mat4.from_translation(offset)), p.tint)
+        owner: p.kind.index()
+        base
+        offset
+        center: base.transform_point3(offset.add(math.Vec3.new(0.0, size.y * 0.5, 0.0)))
+        radius: math.Vec3.new(size.x, size.y * 0.5, size.z).length() * p.scale
+    }
 }
 
 /// Fills `g.items` with what the main or the mirrored camera can see.
@@ -35,7 +44,9 @@ priv fn build_items(mut g: Game, mirror: core.CameraState) {
     for s in g.statics {
         if camera.visible(g.cam, s.center, s.radius * CULL_MARGIN) || camera.visible(mirror, s.center, s.radius * CULL_MARGIN) {
             let item = s.item
-            if bouncing == .Some(item.mesh) { item.model = item.model.mul(bounce_scale(g.bounce)) }
+            if bouncing == .Some(s.owner) {
+                item.model = s.base.mul(bounce_scale(g.bounce)).mul(math.Mat4.from_translation(s.offset))
+            }
             g.items.push(item)
         }
     }

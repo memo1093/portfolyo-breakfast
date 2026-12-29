@@ -6,7 +6,11 @@ namespace props
 pub fn build(kind: core.PropKind) -> core.MeshData {
     let size = core.prop_size(kind)
     let b = mesh.MeshBuilder.new()
-    if is_round(kind) {
+    if kind == .Teapot {
+        // The pot, and beside it the cup that `TeaSurface` lies in.
+        b.box(math.Vec3.new(-0.9, size.y * 0.5, 0.0), math.Vec3.new(2.1, size.y * 0.5, 1.6), color(kind))
+        b.cylinder(core.TEA_OFFSET.mul(math.Vec3.new(1.0, 0.0, 1.0)), 0.85, core.TEA_OFFSET.y, 24, core.WHITE)
+    } else if is_round(kind) {
         b.cylinder(math.Vec3.ZERO, size.x, size.y, 24, color(kind))
     } else {
         b.box(math.Vec3.new(0.0, size.y * 0.5, 0.0), math.Vec3.new(size.x, size.y * 0.5, size.z), color(kind))
@@ -18,11 +22,12 @@ pub fn material(kind: core.PropKind) -> core.Material {
     match kind {
         .Table => .Cloth
         .Glass => .Glass
-        .HoneyJar => .Honey
+        .TeaSurface => .Tea
+        .HoneySpill => .Honey
         .BoostStrip => .BoostArrows
         .Tray => .Mirror
         .MilkPuddle => .Milk
-        .Car | .EggPlate | .CerealBowl | .Teapot | .Salt | .Pepper | .Olive | .Tomato | .Butter => .Glossy
+        .Car | .EggPlate | .CerealBowl | .Teapot | .Salt | .Pepper | .Olive | .Tomato | .Butter | .HoneyJar => .Glossy
         .Spoon | .Fork | .Knife => .Glossy
         .Wheel | .Track | .Pancakes | .ToastRack | .SpiceSet | .SugarCube | .StartLine => .Matte
     }
@@ -39,7 +44,7 @@ pub fn track_mesh(track: core.Track) -> core.MeshData {
 }
 
 priv fn is_round(kind: core.PropKind) -> bool {
-    kind is .EggPlate | .Pancakes | .CerealBowl | .Salt | .Pepper | .Glass | .Olive | .Tomato | .HoneyJar
+    kind is .EggPlate | .Pancakes | .CerealBowl | .Salt | .Pepper | .Glass | .Olive | .Tomato | .HoneyJar | .TeaSurface
 }
 
 priv fn color(kind: core.PropKind) -> math.Vec3 {
@@ -66,5 +71,7 @@ priv fn color(kind: core.PropKind) -> math.Vec3 {
         .MilkPuddle => core.WHITE
         .HoneyJar => core.HONEY
         .StartLine => core.LILAC
+        .TeaSurface => core.TOAST
+        .HoneySpill => core.HONEY
     }
 }

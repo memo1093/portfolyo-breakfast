@@ -38,6 +38,7 @@ pub fn generate(seed: u64) -> core.Layout {
         let kind = kinds[i % 4]
         statics.push(place(kind, pos, 0.0))
         colliders.push(circle(kind, pos))
+        if i == 3 { statics.push(place(.HoneySpill, pos.add(math.Vec2.new(2.2, 0.0)), 0.0)) }
     }
     let dyn_props: Vec<core.DynProp> = []
     for i in 0..8u64 {

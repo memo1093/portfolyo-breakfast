@@ -9,12 +9,12 @@ pub fn game_init(seed: u64, lang: u32, w: u32, h: u32) -> u64 needs { host.Gl, h
     std.hot.box_new(new_game(seed, lang, w, h))
 }
 
-/// `dpr` is already part of the pixel sizes.
+/// The page calls this right after `game_init` and whenever the canvas changes. `dpr` is buffer
+/// pixels per CSS pixel; it is already part of the sizes.
 @export("game_resize")
 pub fn game_resize(handle: u64, w: u32, h_px: u32, dpr: f32) needs { host.Gl, host.Ui } {
-    let _ = dpr
     let .Some(g) = std.hot.try_box_take<Game>(handle) else { return }
-    resize(mut g, w, h_px)
+    resize(mut g, w, h_px, dpr)
     let _ = std.hot.try_box_put<Game>(handle, move g)
 }
 

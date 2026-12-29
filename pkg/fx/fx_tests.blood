@@ -7,6 +7,7 @@ test "the pool stays within capacity, writes whole particles and empties" {
     let out: Vec<f32> = []
     p.write(mut out)
     assert out.len() == 10 * core.PARTICLE_FLOATS
+    assert out[core.PARTICLE_FLOATS - 1] == core.ParticleKind.SkidPuff.index().to_f32()
     p.step([], 5.0)
     out.clear()
     p.write(mut out)
