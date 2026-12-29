@@ -93,3 +93,19 @@ Findings from the Task 0 review, for whoever replaces each part. The plan's conv
 - In landscape on a phone (844×390) the card covers the car.
 - Keep the `game_resize` call right after `game_init`: it is how phones start at low quality.
 - Every import `pkg/host/host.blood` declares must stay in `host.js`; the smoke test checks.
+
+## More Blood notes (from the specialists)
+
+- `blood test 'file'` can silently leave out some of that file's tests (it reports `omitted=N`). Run the whole workspace before trusting a pass.
+- `--show-output` is refused with `--engine vm`, and `dbg` doesn't print there. A failing `assert` prints the values and locals instead.
+- `std.f32.min(NaN, x)` returns `x`, so a division by zero can pass unnoticed as a normal number.
+- `g(mut r, xs[r.below(3)])` is refused: take the value in a `let` first.
+- A long test can stop with `step_budget_exceeded`: split it into several tests.
+- Test helpers that call `assert_eq` need `needs { std.test.Asserts }`, and so do their callers.
+- Slices have no `reverse`.
+- A multi-line `r#"..."#` string keeps its indentation and line endings, so card text starts at column 0 and files keep LF endings.
+- The VM runs tests one at a time; the world property tests make `npm test` take about a minute.
+
+## After changing text or code
+
+Run `npm run build`, then `node tests/page.mjs --update` (refreshes `web/fallback.json`), then `npm test`, and commit `web/breakfast.wasm` and `web/fallback.json`.

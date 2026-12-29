@@ -2,7 +2,7 @@
 namespace app
 
 /// Grows bounding spheres, so shadows and bouncing dishes don't pop at the screen's edge.
-const CULL_MARGIN: f32 = 1.5
+const CULL_MARGIN: f32 = 1.8
 
 priv fn draw_item(kind: core.PropKind, model: math.Mat4, tint: math.Vec3) -> core.DrawItem {
     core.DrawItem { mesh: kind.index(), material: props.material(kind), model, tint }
