@@ -112,22 +112,33 @@ fn check_stations(l: core.Layout) needs { std.test.Asserts } {
 
 fn check_solids(l: core.Layout) needs { std.test.Asserts } {
     let seed = l.seed
+    let step = l.track.points[0].distance(l.track.points[1])
     for c in l.colliders {
         check(seed, "nothing solid near the start", gap_to(c, l.spawn) >= 6.0)
         for s in l.stations {
             check(seed, "only the dish is solid in a station", c.pos == s.pos || gap_to(c, s.pos) >= s.radius)
         }
+        // `check_track` has shown the steps to be even, so a far point rules out the next few too.
         let reach = std.f32.max(c.radius, c.half.length()) + 2.0
-        for p in l.track.points {
-            if p.distance_sq(c.pos) < reach * reach { check(seed, "the centre line is clear", gap_to(c, p) >= core.CAR_RADIUS + 0.4) }
+        let i: u64 = 0
+        while i < l.track.points.len() {
+            let spare = l.track.points[i].distance(c.pos) - reach
+            if spare < 0.0 { check(seed, "the centre line is clear", gap_to(c, l.track.points[i]) >= core.CAR_RADIUS + 0.4) }
+            i += 1 + (spare / (step * 1.1)).to_u64()
         }
-        let owners = l.statics.filter { p => core.ground(p.pos) == c.pos }
-        check(seed, "every collider has something to see", owners.len() == 1)
+        let owners: u32 = 0
+        for p in l.statics {
+            if p.pos.x == c.pos.x && p.pos.z == c.pos.y { owners += 1 }
+        }
+        check(seed, "every collider has something to see", owners == 1)
     }
     for p in l.statics {
         let flat = p.kind is .Butter | .Spoon | .BoostStrip | .Tray | .MilkPuddle | .StartLine | .HoneySpill
-        let solid = l.colliders.filter { c => core.ground(p.pos) == c.pos }.len()
-        check(seed, "solid things have a collider and flat ones none", solid == if flat { 0u64 } else { 1u64 })
+        let solid: u32 = 0
+        for c in l.colliders {
+            if p.pos.x == c.pos.x && p.pos.z == c.pos.y { solid += 1 }
+        }
+        check(seed, "solid things have a collider and flat ones none", solid == if flat { 0u32 } else { 1u32 })
         check(seed, "statics inside the margin", p.pos.x.abs() <= l.half_x - 4.0 && p.pos.z.abs() <= l.half_z - 4.0)
         check(seed, "statics stand on the table", p.pos.y == 0.0 && p.scale > 0.5)
     }
