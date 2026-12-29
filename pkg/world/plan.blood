@@ -1,0 +1,150 @@
+/// A table while it is being laid, and the space rules between the things on it.
+namespace world
+
+/// What a piece of the table is taken up by.
+@derive(Copy, Eq, Show)
+priv enum Use {
+    /// Something to drive over, or a toy.
+    Flat
+
+    /// Something the car can't pass.
+    Solid
+
+    /// A station's circle.
+    Station
+
+    /// Road kept empty: the start, and landings behind ramps.
+    Road
+}
+
+/// A circle of the table that is taken.
+@derive(Copy)
+priv struct Spot { use: Use, pos: math.Vec2, radius: f32 }
+
+/// `bends` holds `bend_at` for every track point.
+priv struct Plan { l: core.Layout, bends: Vec<f32>, spots: Vec<Spot> }
+
+/// Solids are this far apart, so the car always fits between two of them.
+const SOLID_GAP: f32 = core.CAR_RADIUS * 2.0 + 0.3
+const SMALL_GAP: f32 = 0.35
+
+/// Solids stay this far from the centre line, so following it is always possible.
+const CORRIDOR: f32 = core.CAR_RADIUS + 0.55
+
+/// The free space two uses need between them.
+priv fn gap_between(a: Use, b: Use) -> f32 {
+    match (a, b) {
+        (.Solid, .Solid) => SOLID_GAP
+        (.Road, .Road) => -1000.0
+        (.Road, .Station) => -1000.0
+        (.Station, .Road) => -1000.0
+        _ => SMALL_GAP
+    }
+}
+
+priv fn is_free(p: Plan, s: Spot) -> bool {
+    let on_table = in_margin(p.l, s.pos) && s.pos.x.abs() + s.radius < p.l.half_x && s.pos.y.abs() + s.radius < p.l.half_z
+    if !on_table && s.use != .Road { return false }
+    for t in p.spots {
+        // Most are far away, whatever their uses.
+        let x = t.pos.x - s.pos.x
+        let z = t.pos.y - s.pos.y
+        let gap = x * x + z * z
+        let widest = s.radius + t.radius + SOLID_GAP
+        if gap < widest * widest {
+            let reach = s.radius + t.radius + gap_between(s.use, t.use)
+            if reach > 0.0 && gap < reach * reach { return false }
+        }
+    }
+    true
+}
+
+priv fn all_free(p: Plan, spots: Vec<Spot>) -> bool {
+    for s in spots {
+        if !is_free(p, s) { return false }
+    }
+    true
+}
+
+priv fn take(mut p: Plan, spots: Vec<Spot>) {
+    for s in spots { p.spots.push(s) }
+}
+
+/// The point `side` units beside track point `i`, positive towards +x where the track's yaw is 0.
+priv fn beside(track: core.Track, i: u64, side: f32) -> math.Vec2 {
+    core.from_local(math.Vec2.new(side, 0.0), track.points[i], yaw_at(track, i))
+}
+
+/// Circles in a row that together cover a prop.
+priv fn cover(kind: core.PropKind, use: Use, pos: math.Vec2, yaw: f32, scale: f32) -> Vec<Spot> {
+    let size = core.prop_size(kind).scale(scale)
+    if is_round(kind) { return [Spot { use, pos, radius: size.x }] }
+    let short = std.f32.min(size.x, size.z)
+    let long = std.f32.max(size.x, size.z)
+    let count = std.f32.ceil(long / short)
+    let part = long / count
+    let out: Vec<Spot> = []
+    for k in 0..count.to_u32() {
+        let along = (k.to_f32() * 2.0 + 1.0) * part - long
+        let local = if size.x > size.z { math.Vec2.new(along, 0.0) } else { math.Vec2.new(0.0, along) }
+        out.push(Spot { use, pos: core.from_local(local, pos, yaw), radius: std.f32.hypot(short, part) })
+    }
+    out
+}
+
+priv fn is_round(kind: core.PropKind) -> bool {
+    kind is .EggPlate | .Pancakes | .CerealBowl | .Salt | .Pepper | .Glass | .SugarCube | .Olive | .Tomato | .HoneyJar
+}
+
+priv fn placed_at(kind: core.PropKind, pos: math.Vec2, yaw: f32, scale: f32, tint: math.Vec3) -> core.Placed {
+    core.Placed { kind, pos: core.lift(pos, 0.0), yaw, scale, tint }
+}
+
+priv fn collider_of(kind: core.PropKind, pos: math.Vec2, yaw: f32, scale: f32) -> core.Collider {
+    let size = core.prop_size(kind).scale(scale)
+    core.Collider {
+        shape: if is_round(kind) { .Circle } else { .Box }
+        pos
+        radius: std.f32.max(size.x, size.z)
+        half: math.Vec2.new(size.x, size.z)
+        yaw
+        height: size.y
+    }
+}
+
+priv fn zone_of(kind: core.PropKind, surface: core.SurfaceKind, pos: math.Vec2, yaw: f32) -> core.SurfaceZone {
+    let size = core.prop_size(kind)
+    core.SurfaceZone { kind: surface, pos, half: math.Vec2.new(size.x, size.z), yaw }
+}
+
+/// Adds something to look at that takes no space by itself.
+priv fn draw(mut p: Plan, kind: core.PropKind, pos: math.Vec2, yaw: f32, scale: f32, tint: math.Vec3) {
+    p.l.statics.push(placed_at(kind, pos, yaw, scale, tint))
+}
+
+/// Whether a solid leaves the corridor along the centre line open.
+priv fn leaves_corridor(track: core.Track, c: core.Collider) -> bool {
+    if c.shape == .Circle {
+        let (near, _) = nearest_on_track(track, c.pos)
+        return near.distance(c.pos) >= c.radius + CORRIDOR
+    }
+    let far = c.half.length() + CORRIDOR
+    for q in track.points {
+        if q.distance_sq(c.pos) < far * far {
+            let local = core.to_local(q, c.pos, c.yaw)
+            if local.distance(local.clamp(c.half.neg(), c.half)) < CORRIDOR { return false }
+        }
+    }
+    true
+}
+
+/// Stands a solid prop if there is room for it.
+priv fn stand(mut p: Plan, kind: core.PropKind, pos: math.Vec2, yaw: f32, scale: f32, tint: math.Vec3) -> bool {
+    let spots = cover(kind, .Solid, pos, yaw, scale)
+    let c = collider_of(kind, pos, yaw, scale)
+    if !all_free(p, spots) || !leaves_corridor(p.l.track, c) { return false }
+    draw(mut p, kind, pos, yaw, scale, tint)
+    p.l.colliders.push(c)
+    take(mut p, spots)
+    true
+}

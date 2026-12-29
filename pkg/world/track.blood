@@ -1,14 +1,205 @@
-/// Questions about the track.
+/// The track: a closed loop from random numbers, and questions about it.
 namespace world
+
+const TRACK_WIDTH: f32 = 6.0
+
+/// Wanted distance between neighbouring track points.
+const SPACING: f32 = 1.7
+const MIN_LENGTH: f32 = 188.0
+const MAX_LENGTH: f32 = 310.0
+
+/// The tightest bend's radius.
+const MIN_RADIUS: f32 = 9.0
+
+/// Parts of the loop that aren't neighbours stay this far apart, centre to centre.
+const MIN_SELF_GAP: f32 = 13.0
+
+/// The centre line stays within these, so a dish fits between the track and the table's edge.
+const REACH_X: f32 = 48.0
+const REACH_Z: f32 = 28.4
+
+/// Curve samples per control point, before the points are spread evenly.
+const SAMPLES: u32 = 8
 
 /// The track point nearest to `p` and the yaw that follows the track from there.
 pub fn nearest_on_track(track: core.Track, p: math.Vec2) -> (math.Vec2, f32) {
     let n = track.points.len()
-    if n == 0 { return (p, 0.0) }
+    if n < 3 { return (p, 0.0) }
+    // Neighbours are at most `step` apart, so a point `k` steps too far away rules out the next
+    // `k` points as well. The margin covers bends, which shorten some steps.
+    let step = std.f32.max(track.points[0].distance(track.points[1]) * 1.1, 0.001)
     let best: u64 = 0
-    for i in 1..n {
-        if track.points[i].distance_sq(p) < track.points[best].distance_sq(p) { best = i }
+    let best_gap = track.points[0].distance(p)
+    let i: u64 = 1
+    while i < n {
+        let gap = track.points[i].distance(p)
+        if gap < best_gap {
+            best = i
+            best_gap = gap
+        }
+        i += 1 + ((gap - best_gap) / step).to_u64()
     }
-    let here = track.points[best]
-    (here, core.yaw_of(track.points[(best + 1) % n].sub(here)))
+    let before = (best + n - 1) % n
+    let (a, s) = nearest_on_step(track, before, p)
+    let (b, t) = nearest_on_step(track, best, p)
+    if a.distance_sq(p) < b.distance_sq(p) { (a, yaw_between(track, before, s)) } else { (b, yaw_between(track, best, t)) }
+}
+
+/// The nearest point to `p` on the straight step after point `i`, and how far along the step it is.
+priv fn nearest_on_step(track: core.Track, i: u64, p: math.Vec2) -> (math.Vec2, f32) {
+    let a = track.points[i]
+    let along = track.points[(i + 1) % track.points.len()].sub(a)
+    let t = std.f32.clamp(p.sub(a).dot(along) / std.f32.max(along.length_sq(), 0.000001), 0.0, 1.0)
+    (a.add(along.scale(t)), t)
+}
+
+/// The track's yaw at point `i`.
+priv fn yaw_at(track: core.Track, i: u64) -> f32 { core.yaw_of(tangent(track, i)) }
+
+priv fn yaw_between(track: core.Track, i: u64, t: f32) -> f32 {
+    core.yaw_of(tangent(track, i).lerp(tangent(track, (i + 1) % track.points.len()), t))
+}
+
+priv fn tangent(track: core.Track, i: u64) -> math.Vec2 {
+    let n = track.points.len()
+    track.points[(i + 1) % n].sub(track.points[(i + n - 1) % n]).normalize_or_zero()
+}
+
+/// A loop that bends gently, stays on the table and keeps clear of itself, or none if these
+/// random numbers don't make one. It starts at the beginning of its straightest stretch.
+priv fn random_track(mut rng: std.rand.Rng) -> Option<core.Track> {
+    let count = 9 + rng.below(5)
+    let half = math.Vec2.new(rng.range_f32(40.0, 50.0), rng.range_f32(24.0, 31.0))
+    let boxy = rng.range_f32(0.65, 1.0)
+    let dents = rng.range_f32(0.25, 0.75)
+    let turn = rng.unit_f32()
+    let bumps: i32 = 3 + rng.below(3).to_i32()
+    let seed = rng.next().to_u32()
+    let controls: Vec<math.Vec2> = []
+    for i in 0..count {
+        let around = (i.to_f32() + turn + rng.range_f32(-0.18, 0.18)) / count.to_f32()
+        let (s, c) = std.f32.sin_cos(around * std.f32.TAU)
+        let bump = noise.periodic_perlin2(around * bumps.to_f32(), 0.5, bumps, 4, seed)
+        let p = math.Vec2.new(boxed(c, boxy) * half.x, boxed(s, boxy) * half.y).scale(1.0 + dents * bump)
+        controls.push(p.clamp(math.Vec2.new(-REACH_X, -REACH_Z), math.Vec2.new(REACH_X, REACH_Z)))
+    }
+    let loop_points = even_points(smooth_loop(controls))
+    let n = loop_points.len()
+    let backwards = rng.below(2) == 0
+    let points = [loop_points[if backwards { n - 1 - i } else { i }] for i in 0..n]
+    let track = core.Track { points, width: TRACK_WIDTH }
+    let bends = bends_of(track)
+    if !is_drivable(track, bends) { return .None }
+    .Some(from_straightest(track, bends))
+}
+
+/// A plain oval that every other rule is known to fit on, for a seed whose loops all fail.
+priv fn plain_track() -> core.Track {
+    let controls: Vec<math.Vec2> = []
+    for i in 0..12u32 {
+        let (s, c) = std.f32.sin_cos(i.to_f32() / 12.0 * std.f32.TAU)
+        controls.push(math.Vec2.new(boxed(c, 0.8) * 44.0, boxed(s, 0.8) * 26.0))
+    }
+    let track = core.Track { points: even_points(smooth_loop(controls)), width: TRACK_WIDTH }
+    from_straightest(track, bends_of(track))
+}
+
+/// A sine or cosine pushed outwards, which squares off an oval as `power` falls below 1.
+priv fn boxed(x: f32, power: f32) -> f32 { std.f32.copysign(std.f32.pow(x.abs(), power), x) }
+
+/// A closed Catmull-Rom curve through `controls`.
+priv fn smooth_loop(controls: Vec<math.Vec2>) -> Vec<math.Vec2> {
+    let n = controls.len()
+    let out: Vec<math.Vec2> = []
+    for i in 0..n {
+        let a = controls[(i + n - 1) % n]
+        let b = controls[i]
+        let c = controls[(i + 1) % n]
+        let d = controls[(i + 2) % n]
+        for k in 0..SAMPLES {
+            let t = k.to_f32() / SAMPLES.to_f32()
+            let t2 = t * t
+            let t3 = t2 * t
+            out.push(
+                a.scale(-0.5 * t3 + t2 - 0.5 * t)
+                    .add(b.scale(1.5 * t3 - 2.5 * t2 + 1.0))
+                    .add(c.scale(-1.5 * t3 + 2.0 * t2 + 0.5 * t))
+                    .add(d.scale(0.5 * t3 - 0.5 * t2)),
+            )
+        }
+    }
+    out
+}
+
+/// The closed line through `curve` again, with points about `SPACING` apart and all equally so.
+priv fn even_points(curve: Vec<math.Vec2>) -> Vec<math.Vec2> {
+    let n = curve.len()
+    let length: f32 = 0.0
+    for i in 0..n { length += curve[i].distance(curve[(i + 1) % n]) }
+    let count = std.f32.max(std.f32.round(length / SPACING), 3.0).to_u64()
+    let step = length / count.to_f32()
+    let out: Vec<math.Vec2> = []
+    let passed: f32 = 0.0
+    for i in 0..n {
+        let a = curve[i]
+        let b = curve[(i + 1) % n]
+        let part = a.distance(b)
+        while out.len() < count && out.len().to_f32() * step <= passed + part {
+            out.push(a.lerp(b, (out.len().to_f32() * step - passed) / std.f32.max(part, 0.000001)))
+        }
+        passed += part
+    }
+    out
+}
+
+/// How sharply the track bends at point `i`: 1 over the bend's radius, positive towards +x at yaw 0.
+priv fn bend_at(track: core.Track, i: u64) -> f32 {
+    let n = track.points.len()
+    let a = track.points[i].sub(track.points[(i + n - 1) % n])
+    let b = track.points[(i + 1) % n].sub(track.points[i])
+    (b.x * a.y - b.y * a.x) / std.f32.max(a.length_sq() * b.length(), 0.000001)
+}
+
+priv fn bends_of(track: core.Track) -> Vec<f32> { [bend_at(track, i) for i in 0..track.points.len()] }
+
+/// The sharpest of `count` bends from number `from`, either way.
+priv fn sharpest(bends: Vec<f32>, from: u64, count: u64) -> f32 {
+    let most: f32 = 0.0
+    for k in 0..count { most = std.f32.max(most, bends[(from + k) % bends.len()].abs()) }
+    most
+}
+
+priv fn is_drivable(track: core.Track, bends: Vec<f32>) -> bool {
+    let n = track.points.len()
+    let step = track.points[0].distance(track.points[1])
+    let length = step * n.to_f32()
+    if length < MIN_LENGTH || length > MAX_LENGTH { return false }
+    if sharpest(bends, 0, n) > 1.0 / MIN_RADIUS { return false }
+    // Points closer than this along the loop are neighbours. A pair `k` steps further apart than it
+    // must be clears the next `k` points too.
+    let near = (22.0 / step).to_u64()
+    for i in 0..n {
+        let j = i + near
+        while j < n && j - i <= n - near {
+            let spare = track.points[i].distance(track.points[j]) - MIN_SELF_GAP
+            if spare < 0.0 { return false }
+            j += 1 + (spare / (step * 1.1)).to_u64()
+        }
+    }
+    true
+}
+
+/// The same loop, starting where the road ahead is straightest.
+priv fn from_straightest(track: core.Track, bends: Vec<f32>) -> core.Track {
+    let n = track.points.len()
+    let start: u64 = 0
+    let least = std.f32.INFINITY
+    for i in 0..n {
+        let most = sharpest(bends, i, 12)
+        if most < least {
+            start = (i + 2) % n
+            least = most
+        }
+    }
+    core.Track { points: [track.points[(start + i) % n] for i in 0..n], width: track.width }
 }

@@ -1,101 +1,129 @@
-/// Seed to `core.Layout`. Grey-box: a fixed table where the seed only shuffles the obstacles.
+/// Seed to `core.Layout`.
+///
+/// A table is built in one go from a stream of random numbers: loop, stations, then families of
+/// things from the largest to the smallest. When something every table needs finds no room, the
+/// whole attempt is dropped and the next one goes on with the same stream.
 namespace world
 
-const TRACK_X: f32 = 38.0
-const TRACK_Z: f32 = 22.0
-const TRACK_POINTS: u64 = 96
+/// Attempts before a seed settles for the plain oval. Most need fewer than ten.
+const MAX_ATTEMPTS: u32 = 400
+const PLAIN_ATTEMPTS: u32 = 50
+
 const STATION_RADIUS: f32 = 8.0
 
-/// How far a dish's centre stands outside the track's centre line.
-const STATION_OFFSET: f32 = 7.5
+/// How far a dish's centre stands from the track's centre line, at least and at most.
+const STATION_OFFSET: f32 = 7.3
+const STATION_OFFSET_MAX: f32 = 7.7
+
+/// The longest reach of a dish from its centre: the teapot's corner.
+const DISH_REACH: f32 = 3.85
+const STATION_GAP: f32 = 20.0
+
+/// Where props may stand, measured in from the table's edge to their centres.
+const MARGIN: f32 = 4.0
+
+/// Free space around the car at the start.
+const START_REACH: f32 = 6.2
 
 pub fn generate(seed: u64) -> core.Layout {
     let rng = std.rand.seeded(seed)
-    let stations: Vec<core.Station> = []
-    let statics: Vec<core.Placed> = []
-    let colliders: Vec<core.Collider> = []
-    for section in 0..core.SECTION_COUNT {
-        let turn = (section.to_f32() + 0.5) / core.SECTION_COUNT.to_f32()
-        let out = outward(turn)
-        let pos = oval(turn).add(out.scale(STATION_OFFSET))
-        let yaw = core.yaw_of(out.neg())
-        let kind = core.station_prop(section)
-        stations.push(core.Station { section, pos, radius: STATION_RADIUS, yaw })
-        statics.push(place(kind, pos, yaw))
-        colliders.push(circle(kind, pos))
+    for _ in 0..MAX_ATTEMPTS {
+        if random_track(mut rng) is .Some(track) {
+            if lay_table(seed, track, mut rng) is .Some(l) { return l.clone() }
+        }
     }
+    let plain = plain_track()
+    for _ in 0..PLAIN_ATTEMPTS {
+        if lay_table(seed, plain, mut rng) is .Some(l) { return l.clone() }
+    }
+    new_plan(seed, plain).l.clone()
+}
 
-    let spawn = oval(0.0)
-    let spawn_yaw = core.yaw_of(oval(0.01).sub(spawn))
-    statics.push(place(.StartLine, spawn, spawn_yaw))
-
-    // Obstacles keep to the oval's infield, sugar cubes sit on the track between stations.
-    let kinds: [core.PropKind; 4] = [.Salt, .Pepper, .Glass, .HoneyJar]
-    for i in 0..12u64 {
-        let angle = (i.to_f32() + rng.range_f32(-0.25, 0.25)) / 12.0
-        let reach = if i % 2 == 0 { 0.62 } else { 0.3 }
-        let pos = oval(angle).scale(reach)
-        let kind = kinds[i % 4]
-        statics.push(place(kind, pos, 0.0))
-        colliders.push(circle(kind, pos))
-        if i == 3 { statics.push(place(.HoneySpill, pos.add(math.Vec2.new(2.2, 0.0)), 0.0)) }
-    }
-    let dyn_props: Vec<core.DynProp> = []
-    for i in 0..8u64 {
-        let pos = oval((i.to_f32() + 0.6) / 8.0).add(math.Vec2.new(rng.range_f32(-1.5, 1.5), rng.range_f32(-1.5, 1.5)))
-        dyn_props.push(core.DynProp {
-            kind: .SugarCube
-            pos: core.lift(pos, 0.0)
-            vel: math.Vec3.ZERO
-            yaw: rng.range_f32(0.0, std.f32.TAU)
-            roll: 0.0
-            radius: core.prop_size(.SugarCube).x
-            mass: 0.1
-            awake: false
-        })
-    }
-
-    core.Layout {
-        seed
-        half_x: core.TABLE_HALF_X
-        half_z: core.TABLE_HALF_Z
-        track: core.Track { points: [oval(i.to_f32() / TRACK_POINTS.to_f32()) for i in 0..TRACK_POINTS], width: 6.0 }
-        stations
-        statics
-        colliders
-        zones: []
-        dyn_props
-        spawn
-        spawn_yaw
-        mirror_zones: []
-    }
+/// A whole table around `track`, or none if something it needs finds no room.
+priv fn lay_table(seed: u64, track: core.Track, mut rng: std.rand.Rng) -> Option<core.Layout> {
+    let p = new_plan(seed, track)
+    if place_stations(mut p, mut rng) && furnish(mut p, mut rng) { return .Some(p.l.clone()) }
+    .None
 }
 
 /// The section of the station whose radius covers `p`.
 pub fn station_at(l: core.Layout, p: math.Vec2) -> Option<u32> {
     for s in l.stations {
-        if s.pos.distance(p) <= s.radius { return .Some(s.section) }
+        if s.pos.distance_sq(p) <= s.radius * s.radius { return .Some(s.section) }
     }
     .None
 }
 
-/// The track's centre line, `turn` from 0 to 1 once around.
-priv fn oval(turn: f32) -> math.Vec2 {
-    let (s, c) = std.f32.sin_cos(turn * std.f32.TAU)
-    math.Vec2.new(c * TRACK_X, s * TRACK_Z)
+/// A table with its loop and start line and nothing else.
+priv fn new_plan(seed: u64, track: core.Track) -> Plan {
+    let spawn = track.points[0]
+    let spawn_yaw = yaw_at(track, 0)
+    let p = Plan {
+        l: core.Layout {
+            seed
+            half_x: core.TABLE_HALF_X
+            half_z: core.TABLE_HALF_Z
+            track: core.Track { points: track.points.clone(), width: track.width }
+            stations: []
+            statics: []
+            colliders: []
+            zones: []
+            dyn_props: []
+            spawn
+            spawn_yaw
+            mirror_zones: []
+        }
+        bends: bends_of(track)
+        spots: []
+    }
+    draw(mut p, .StartLine, spawn, spawn_yaw, 1.0, core.WHITE)
+    p.spots.push(Spot { use: .Road, pos: spawn, radius: START_REACH })
+    p
 }
 
-priv fn outward(turn: f32) -> math.Vec2 {
-    let (s, c) = std.f32.sin_cos(turn * std.f32.TAU)
-    math.Vec2.new(c * TRACK_Z, s * TRACK_X).normalize_or_zero()
+/// Six stations spread along the loop on alternating sides. The first is always About; the seed
+/// orders the rest.
+priv fn place_stations(mut p: Plan, mut rng: std.rand.Rng) -> bool {
+    let order: Vec<u32> = [1, 2, 3, 4, 5]
+    rng.shuffle(mut order.view_of_mut())
+    let n = p.l.track.points.len()
+    let side: f32 = if rng.below(2) == 0 { 1.0 } else { -1.0 }
+    for i in 0..core.SECTION_COUNT {
+        let section = if i == 0 { 0u32 } else { order[(i - 1).to_u64()] }
+        let placed = false
+        for _ in 0..12u32 {
+            let turn = (i.to_f32() + 0.5 + rng.range_f32(-0.24, 0.24)) / core.SECTION_COUNT.to_f32()
+            let at = (turn * n.to_f32()).to_u64() % n
+            let offset = side * rng.range_f32(STATION_OFFSET, STATION_OFFSET_MAX)
+            let pos = beside(p.l.track, at, offset)
+            if station_fits(p, pos) {
+                let (near, _) = nearest_on_track(p.l.track, pos)
+                let yaw = core.yaw_of(near.sub(pos))
+                p.l.stations.push(core.Station { section, pos, radius: STATION_RADIUS, yaw })
+                p.l.statics.push(placed_at(core.station_prop(section), pos, yaw, 1.0, core.WHITE))
+                p.l.colliders.push(collider_of(core.station_prop(section), pos, yaw, 1.0))
+                p.spots.push(Spot { use: .Station, pos, radius: STATION_RADIUS })
+                placed = true
+                break
+            }
+        }
+        if !placed { return false }
+        side = -side
+    }
+    true
 }
 
-priv fn place(kind: core.PropKind, pos: math.Vec2, yaw: f32) -> core.Placed {
-    core.Placed { kind, pos: core.lift(pos, 0.0), yaw, scale: 1.0, tint: core.WHITE }
+priv fn station_fits(p: Plan, pos: math.Vec2) -> bool {
+    if !in_margin(p.l, pos) || pos.distance(p.l.spawn) < START_REACH + STATION_RADIUS { return false }
+    for s in p.l.stations {
+        if s.pos.distance(pos) < STATION_GAP { return false }
+    }
+    // The loop may come back past the dish on its far side.
+    let (near, _) = nearest_on_track(p.l.track, pos)
+    let off = near.distance(pos)
+    off >= p.l.track.width * 0.5 + DISH_REACH + 0.2 && off <= STATION_OFFSET_MAX + 0.1
 }
 
-priv fn circle(kind: core.PropKind, pos: math.Vec2) -> core.Collider {
-    let size = core.prop_size(kind)
-    let radius = std.f32.max(size.x, size.z)
-    core.Collider { shape: .Circle, pos, radius, half: math.Vec2.splat(radius), yaw: 0.0, height: size.y }
+priv fn in_margin(l: core.Layout, pos: math.Vec2) -> bool {
+    pos.x.abs() <= l.half_x - MARGIN && pos.y.abs() <= l.half_z - MARGIN
 }
