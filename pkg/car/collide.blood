@@ -24,8 +24,8 @@ priv fn push_out(p: math.Vec2, radius: f32, colliders: [core.Collider]) -> math.
     at
 }
 
-priv fn step_props(mut dyns: Vec<core.DynProp>, c: core.CarState, l: core.Layout, dt: f32) {
-    for d in mut dyns {
+priv fn step_props(mut dyn: Vec<core.DynProp>, c: core.CarState, l: core.Layout, dt: f32) {
+    for d in mut dyn {
         let gap = core.ground(d.pos).sub(core.ground(c.pos))
         let reach = d.radius + core.CAR_RADIUS
         if gap.length() < reach && d.pos.y > -1.0 {

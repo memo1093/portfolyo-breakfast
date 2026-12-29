@@ -17,19 +17,19 @@ fn table() -> core.Layout {
     }
 }
 
-fn drive(mut c: core.CarState, l: core.Layout, mut dyns: Vec<core.DynProp>, steer: f32, throttle: f32, frames: u32) {
+fn drive(mut c: core.CarState, l: core.Layout, mut dyn: Vec<core.DynProp>, steer: f32, throttle: f32, frames: u32) {
     let emits: Vec<core.EmitRequest> = []
     let inp = core.Input { steer, throttle, brake: 0.0, buttons: 0 }
-    for _ in 0..frames { step(mut c, inp, l, mut dyns, mut emits, 1.0 / 60.0) }
+    for _ in 0..frames { step(mut c, inp, l, mut dyn, mut emits, 1.0 / 60.0) }
 }
 
 test "throttle drives forward, steering right turns towards -x" {
     let l = table()
-    let dyns: Vec<core.DynProp> = []
+    let dyn: Vec<core.DynProp> = []
     let c = new_car(l)
-    drive(mut c, l, mut dyns, 0.0, 1.0, 60)
+    drive(mut c, l, mut dyn, 0.0, 1.0, 60)
     assert c.pos.z > 3.0 && c.pos.x.abs() < 0.001
-    drive(mut c, l, mut dyns, 1.0, 1.0, 20)
+    drive(mut c, l, mut dyn, 1.0, 1.0, 20)
     assert c.pos.x < -0.1
 }
 
@@ -37,10 +37,10 @@ test "a solid prop stops the car" {
     let l = table()
     l.colliders.push(core.Collider { shape: .Circle, pos: math.Vec2.new(0.2, 10.0), radius: 1.0, half: math.Vec2.ONE, yaw: 0.0, height: 2.0 })
     l.colliders.push(core.Collider { shape: .Box, pos: math.Vec2.new(0.0, 20.0), radius: 0.0, half: math.Vec2.new(30.0, 1.0), yaw: 0.0, height: 2.0 })
-    let dyns: Vec<core.DynProp> = []
+    let dyn: Vec<core.DynProp> = []
     let c = new_car(l)
     for _ in 0..300u32 {
-        drive(mut c, l, mut dyns, 0.0, 1.0, 1)
+        drive(mut c, l, mut dyn, 0.0, 1.0, 1)
         assert core.ground(c.pos).distance(l.colliders[0].pos) >= 1.0 + core.CAR_RADIUS - 0.01
         assert c.pos.z <= 19.0 - core.CAR_RADIUS + 0.01
     }
@@ -48,25 +48,25 @@ test "a solid prop stops the car" {
 
 test "a sugar cube is knocked away and comes to rest" {
     let l = table()
-    let dyns: Vec<core.DynProp> = [core.DynProp {
+    let dyn: Vec<core.DynProp> = [core.DynProp {
         kind: .SugarCube, pos: math.Vec3.new(0.0, 0.0, 8.0), vel: math.Vec3.ZERO, yaw: 0.0, roll: 0.0, radius: 0.5, mass: 0.1, awake: false,
     }]
     let c = new_car(l)
-    drive(mut c, l, mut dyns, 0.0, 1.0, 90)
-    assert dyns[0].pos.z > 9.0 && dyns[0].awake
-    drive(mut c, l, mut dyns, 0.0, 0.0, 600)
-    assert !dyns[0].awake
+    drive(mut c, l, mut dyn, 0.0, 1.0, 90)
+    assert dyn[0].pos.z > 9.0 && dyn[0].awake
+    drive(mut c, l, mut dyn, 0.0, 0.0, 600)
+    assert !dyn[0].awake
 }
 
 test "driving off the edge falls, then respawns" {
     let l = table()
-    let dyns: Vec<core.DynProp> = []
+    let dyn: Vec<core.DynProp> = []
     let c = new_car(l)
     let fell = false
     let back = false
     for _ in 0..600u32 {
         if back { break }
-        drive(mut c, l, mut dyns, 0.0, 1.0, 1)
+        drive(mut c, l, mut dyn, 0.0, 1.0, 1)
         fell = fell || c.falling
         back = c.respawned
     }
@@ -76,13 +76,13 @@ test "driving off the edge falls, then respawns" {
 
 test "odd frame times are safe" {
     let l = table()
-    let dyns: Vec<core.DynProp> = []
+    let dyn: Vec<core.DynProp> = []
     let emits: Vec<core.EmitRequest> = []
     let c = new_car(l)
     let inp = core.Input { steer: 1.0, throttle: 1.0, brake: 0.0, buttons: 0 }
-    step(mut c, inp, l, mut dyns, mut emits, 0.0)
+    step(mut c, inp, l, mut dyn, mut emits, 0.0)
     assert c.pos == core.lift(l.spawn, 0.0)
-    step(mut c, inp, l, mut dyns, mut emits, std.f32.NAN)
-    step(mut c, inp, l, mut dyns, mut emits, 5.0)
+    step(mut c, inp, l, mut dyn, mut emits, std.f32.NAN)
+    step(mut c, inp, l, mut dyn, mut emits, 5.0)
     assert c.pos.is_finite() && c.yaw.is_finite()
 }

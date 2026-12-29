@@ -33,7 +33,7 @@ pub fn new_car(l: core.Layout) -> core.CarState {
 }
 
 /// Moves the car and the props it knocks about, and asks for the particles they raise.
-pub fn step(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyns: Vec<core.DynProp>, mut emits: Vec<core.EmitRequest>, dt: f32) {
+pub fn step(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyn: Vec<core.DynProp>, mut emits: Vec<core.EmitRequest>, dt: f32) {
     c.respawned = false
     if inp.buttons & core.BUTTON_RESET != 0 {
         respawn(mut c, l)
@@ -43,7 +43,7 @@ pub fn step(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyns: Vec
     let time = std.f32.min(dt, MAX_DT)
     let steps = std.f32.ceil(time / MAX_STEP)
     for _ in 0..steps.to_u32() {
-        substep(mut c, inp, l, mut dyns, time / steps)
+        substep(mut c, inp, l, mut dyn, time / steps)
         if c.respawned { return }
     }
     if c.speed.abs() > TOP_SPEED * 0.6 && c.steer.abs() > 0.5 && !c.falling {
@@ -57,7 +57,7 @@ priv fn respawn(mut c: core.CarState, l: core.Layout) {
     c.respawned = true
 }
 
-priv fn substep(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyns: Vec<core.DynProp>, dt: f32) {
+priv fn substep(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyn: Vec<core.DynProp>, dt: f32) {
     if c.falling {
         c.vel.y -= GRAVITY * dt
         c.pos = c.pos.add(c.vel.scale(dt))
@@ -80,7 +80,7 @@ priv fn substep(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyns:
         c.pos = core.lift(clear, 0.0)
         c.speed *= std.f32.exp(-6.0 * dt)
     }
-    step_props(mut dyns, c, l, dt)
+    step_props(mut dyn, c, l, dt)
     if c.pos.x.abs() > l.half_x || c.pos.z.abs() > l.half_z {
         c.falling = true
         c.airborne = true
