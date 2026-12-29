@@ -1,0 +1,6 @@
+Package {
+    name: "content"
+    deps: [
+        Dep { name: "core" }
+    ]
+}

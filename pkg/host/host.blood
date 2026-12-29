@@ -1,0 +1,89 @@
+/// Everything the wasm module asks of the page. No other package declares imports.
+///
+/// WebGL objects are `u32` handles; 0 is null. Enum arguments take the constants in `gl.blood`.
+/// A shader that fails to compile or link throws in the host, which ends the game.
+namespace host
+
+pub extern service Gl {
+    fn create_shader(kind: u32) -> u32 = "gl_create_shader"
+    fn shader_source(shader: u32, source: [u8]) = "gl_shader_source"
+    fn compile_shader(shader: u32) = "gl_compile_shader"
+    fn delete_shader(shader: u32) = "gl_delete_shader"
+    fn create_program() -> u32 = "gl_create_program"
+    fn attach_shader(program: u32, shader: u32) = "gl_attach_shader"
+    fn link_program(program: u32) = "gl_link_program"
+    fn use_program(program: u32) = "gl_use_program"
+    fn delete_program(program: u32) = "gl_delete_program"
+    fn get_uniform_location(program: u32, name: [u8]) -> u32 = "gl_get_uniform_location"
+    fn uniform1i(location: u32, x: i32) = "gl_uniform1i"
+    fn uniform1f(location: u32, x: f32) = "gl_uniform1f"
+    fn uniform2f(location: u32, x: f32, y: f32) = "gl_uniform2f"
+    fn uniform3f(location: u32, x: f32, y: f32, z: f32) = "gl_uniform3f"
+    fn uniform4f(location: u32, x: f32, y: f32, z: f32, w: f32) = "gl_uniform4f"
+    fn uniform_matrix4fv(location: u32, columns: [f32]) = "gl_uniform_matrix4fv"
+
+    fn create_buffer() -> u32 = "gl_create_buffer"
+    fn bind_buffer(target: u32, buffer: u32) = "gl_bind_buffer"
+    fn buffer_data_f32(target: u32, data: [f32], usage: u32) = "gl_buffer_data_f32"
+    fn buffer_data_u32(target: u32, data: [u32], usage: u32) = "gl_buffer_data_u32"
+    fn buffer_sub_data_f32(target: u32, byte_offset: u32, data: [f32]) = "gl_buffer_sub_data_f32"
+    fn delete_buffer(buffer: u32) = "gl_delete_buffer"
+    fn create_vertex_array() -> u32 = "gl_create_vertex_array"
+    fn bind_vertex_array(array: u32) = "gl_bind_vertex_array"
+    fn delete_vertex_array(array: u32) = "gl_delete_vertex_array"
+    fn enable_vertex_attrib_array(index: u32) = "gl_enable_vertex_attrib_array"
+    fn vertex_attrib_pointer(index: u32, size: u32, kind: u32, normalized: u32, stride: u32, byte_offset: u32) = "gl_vertex_attrib_pointer"
+    fn vertex_attrib_divisor(index: u32, divisor: u32) = "gl_vertex_attrib_divisor"
+
+    fn create_texture() -> u32 = "gl_create_texture"
+    fn active_texture(unit: u32) = "gl_active_texture"
+    fn bind_texture(target: u32, texture: u32) = "gl_bind_texture"
+    fn tex_image_2d(target: u32, level: u32, internal_format: u32, width: u32, height: u32, format: u32, kind: u32) = "gl_tex_image_2d"
+    fn tex_image_2d_u8(target: u32, level: u32, internal_format: u32, width: u32, height: u32, format: u32, data: [u8]) = "gl_tex_image_2d_u8"
+    fn tex_parameteri(target: u32, name: u32, value: u32) = "gl_tex_parameteri"
+    fn generate_mipmap(target: u32) = "gl_generate_mipmap"
+    fn delete_texture(texture: u32) = "gl_delete_texture"
+
+    fn create_framebuffer() -> u32 = "gl_create_framebuffer"
+    fn bind_framebuffer(target: u32, framebuffer: u32) = "gl_bind_framebuffer"
+    fn framebuffer_texture_2d(target: u32, attachment: u32, texture_target: u32, texture: u32, level: u32) = "gl_framebuffer_texture_2d"
+    fn check_framebuffer_status(target: u32) -> u32 = "gl_check_framebuffer_status"
+    fn delete_framebuffer(framebuffer: u32) = "gl_delete_framebuffer"
+    fn create_renderbuffer() -> u32 = "gl_create_renderbuffer"
+    fn bind_renderbuffer(target: u32, renderbuffer: u32) = "gl_bind_renderbuffer"
+    fn renderbuffer_storage(target: u32, internal_format: u32, width: u32, height: u32) = "gl_renderbuffer_storage"
+    fn framebuffer_renderbuffer(target: u32, attachment: u32, renderbuffer_target: u32, renderbuffer: u32) = "gl_framebuffer_renderbuffer"
+    fn delete_renderbuffer(renderbuffer: u32) = "gl_delete_renderbuffer"
+
+    fn viewport(x: i32, y: i32, width: u32, height: u32) = "gl_viewport"
+    fn clear_color(r: f32, g: f32, b: f32, a: f32) = "gl_clear_color"
+    fn clear(mask: u32) = "gl_clear"
+    fn enable(capability: u32) = "gl_enable"
+    fn disable(capability: u32) = "gl_disable"
+    fn blend_func(source: u32, destination: u32) = "gl_blend_func"
+    fn blend_func_separate(source_rgb: u32, destination_rgb: u32, source_alpha: u32, destination_alpha: u32) = "gl_blend_func_separate"
+    fn depth_func(func: u32) = "gl_depth_func"
+    fn depth_mask(on: u32) = "gl_depth_mask"
+    fn color_mask(r: u32, g: u32, b: u32, a: u32) = "gl_color_mask"
+    fn cull_face(face: u32) = "gl_cull_face"
+    fn front_face(winding: u32) = "gl_front_face"
+    fn polygon_offset(factor: f32, units: f32) = "gl_polygon_offset"
+
+    fn draw_arrays(mode: u32, first: u32, count: u32) = "gl_draw_arrays"
+    fn draw_elements(mode: u32, count: u32, kind: u32, byte_offset: u32) = "gl_draw_elements"
+    fn draw_arrays_instanced(mode: u32, first: u32, count: u32, instances: u32) = "gl_draw_arrays_instanced"
+    fn draw_elements_instanced(mode: u32, count: u32, kind: u32, byte_offset: u32, instances: u32) = "gl_draw_elements_instanced"
+    fn get_error() -> u32 = "gl_get_error"
+}
+
+/// Text is UTF-8. `set_text` keys are places in `content.UI_KEYS`.
+pub extern service Ui {
+    fn show_card(section: u32, title: [u8], body: [u8]) = "ui_show_card"
+    fn hide_card() = "ui_hide_card"
+    fn set_progress(found: u32, total: u32) = "ui_set_progress"
+    fn toast(text: [u8]) = "ui_toast"
+    fn list_clear() = "ui_list_clear"
+    fn list_add(title: [u8], body: [u8]) = "ui_list_add"
+    fn set_text(key: u32, text: [u8]) = "ui_set_text"
+    fn log(text: [u8]) = "ui_log"
+}

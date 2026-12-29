@@ -1,0 +1,101 @@
+/// Sizes several packages must agree on, and small geometry helpers.
+namespace core
+
+/// Half the size of the table mesh `props` builds. `app` scales it to the layout's size.
+pub const TABLE_HALF_X: f32 = 60.0
+pub const TABLE_HALF_Z: f32 = 40.0
+
+/// The table mesh stands on y = 0 and is this tall. `app` lowers it so its top is y = 0.
+pub const TABLE_THICKNESS: f32 = 2.0
+
+/// Height of the reflecting surfaces, `Tray` and `MilkPuddle`.
+pub const MIRROR_Y: f32 = 0.06
+
+/// The car's collision radius.
+pub const CAR_RADIUS: f32 = 1.2
+
+/// The wheel mesh has its axle along x and stands on y = 0.
+pub const WHEEL_RADIUS: f32 = 0.45
+
+/// Wheel centres sit this far to either side of, and in front of or behind, the car's centre.
+pub const WHEEL_X: f32 = 0.85
+pub const WHEEL_Z: f32 = 0.95
+
+/// Half width, full height and half length of a prop's mesh at scale 1. `props` builds meshes
+/// to fit it, `world` spaces and collides with it, and `app` culls with it.
+pub fn prop_size(k: PropKind) -> math.Vec3 {
+    match k {
+        .Car => math.Vec3.new(0.9, 1.3, 1.6)
+        .Wheel => math.Vec3.new(0.2, 0.9, 0.45)
+        .Table => math.Vec3.new(TABLE_HALF_X, TABLE_THICKNESS, TABLE_HALF_Z)
+        .Track => math.Vec3.new(TABLE_HALF_X, 0.1, TABLE_HALF_Z)
+        .EggPlate => math.Vec3.new(3.2, 1.0, 3.2)
+        .Pancakes => math.Vec3.new(2.8, 2.8, 2.8)
+        .ToastRack => math.Vec3.new(1.8, 2.8, 3.0)
+        .SpiceSet => math.Vec3.new(2.8, 2.8, 1.6)
+        .CerealBowl => math.Vec3.new(3.0, 2.2, 3.0)
+        .Teapot => math.Vec3.new(3.0, 3.6, 2.4)
+        .Salt => math.Vec3.new(0.9, 2.6, 0.9)
+        .Pepper => math.Vec3.new(0.9, 2.6, 0.9)
+        .Glass => math.Vec3.new(1.2, 3.2, 1.2)
+        .SugarCube => math.Vec3.new(0.5, 1.0, 0.5)
+        .Olive => math.Vec3.new(0.45, 0.9, 0.45)
+        .Tomato => math.Vec3.new(0.9, 1.8, 0.9)
+        .Butter => math.Vec3.new(2.5, 0.08, 2.0)
+        .Spoon => math.Vec3.new(1.4, 0.9, 4.0)
+        .BoostStrip => math.Vec3.new(1.5, 0.06, 3.0)
+        .Fork => math.Vec3.new(0.7, 0.4, 4.0)
+        .Knife => math.Vec3.new(0.5, 0.4, 4.0)
+        .Tray => math.Vec3.new(6.0, MIRROR_Y, 4.0)
+        .MilkPuddle => math.Vec3.new(4.0, MIRROR_Y, 3.0)
+        .HoneyJar => math.Vec3.new(1.3, 2.4, 1.3)
+        .StartLine => math.Vec3.new(3.0, 0.05, 0.8)
+    }
+}
+
+pub const SECTION_COUNT: u32 = 6
+
+/// The dish that stands at a section's station.
+pub fn station_prop(section: u32) -> PropKind {
+    match section {
+        0 => .EggPlate
+        1 => .SpiceSet
+        2 => .Pancakes
+        3 => .ToastRack
+        4 => .CerealBowl
+        _ => .Teapot
+    }
+}
+
+/// The unit vector a yaw faces.
+pub fn forward(yaw: f32) -> math.Vec3 {
+    let (s, c) = std.f32.sin_cos(yaw)
+    math.Vec3.new(s, 0.0, c)
+}
+
+/// The yaw that faces along `d`, a table direction.
+pub fn yaw_of(d: math.Vec2) -> f32 { std.f32.atan2(d.x, d.y) }
+
+/// The table point under `p`.
+pub fn ground(p: math.Vec3) -> math.Vec2 { math.Vec2.new(p.x, p.z) }
+
+/// The point at height `y` over a table point.
+pub fn lift(p: math.Vec2, y: f32) -> math.Vec3 { math.Vec3.new(p.x, y, p.y) }
+
+/// `p` in the frame of something at `pos` turned by `yaw`: x across it, y along it.
+pub fn to_local(p: math.Vec2, pos: math.Vec2, yaw: f32) -> math.Vec2 {
+    let (s, c) = std.f32.sin_cos(yaw)
+    let d = p.sub(pos)
+    math.Vec2.new(d.x * c - d.y * s, d.x * s + d.y * c)
+}
+
+/// The inverse of `to_local`.
+pub fn from_local(l: math.Vec2, pos: math.Vec2, yaw: f32) -> math.Vec2 {
+    let (s, c) = std.f32.sin_cos(yaw)
+    math.Vec2.new(pos.x + l.x * c + l.y * s, pos.y - l.x * s + l.y * c)
+}
+
+pub fn SurfaceZone.contains(z: SurfaceZone, p: math.Vec2) -> bool {
+    let l = to_local(p, z.pos, z.yaw)
+    l.x.abs() <= z.half.x && l.y.abs() <= z.half.y
+}

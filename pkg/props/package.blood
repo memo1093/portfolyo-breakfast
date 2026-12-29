@@ -1,0 +1,8 @@
+Package {
+    name: "props"
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "mesh" }
+        Dep { name: "math", source: .Blood, caps: [] }
+    ]
+}

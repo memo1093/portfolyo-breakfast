@@ -1,0 +1,28 @@
+namespace core
+
+test "to_local and from_local undo each other" {
+    let pos = math.Vec2.new(3.0, -2.0)
+    let p = math.Vec2.new(7.0, 5.0)
+    let back = from_local(to_local(p, pos, 0.7), pos, 0.7)
+    assert back.distance(p) < 0.001
+}
+
+test "local y runs along the yaw" {
+    let ahead = to_local(ground(forward(0.7)), math.Vec2.ZERO, 0.7)
+    assert ahead.distance(math.Vec2.Y) < 0.001
+}
+
+test "yaw_of undoes forward" {
+    assert (yaw_of(ground(forward(1.2))) - 1.2).abs() < 0.001
+}
+
+test "a zone contains its middle and not beyond its half size" {
+    let z = SurfaceZone {
+        kind: .Butter
+        pos: math.Vec2.new(5.0, 5.0)
+        half: math.Vec2.new(1.0, 2.0)
+        yaw: 0.0
+    }
+    assert z.contains(math.Vec2.new(5.0, 6.9))
+    assert !z.contains(math.Vec2.new(6.1, 5.0))
+}

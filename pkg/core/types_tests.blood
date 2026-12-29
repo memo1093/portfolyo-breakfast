@@ -1,0 +1,17 @@
+namespace core
+
+test "PropKind.index matches PROP_KINDS and is unique" {
+    assert PROP_KINDS.len() == PROP_KIND_COUNT.to_u64()
+    for i in 0..PROP_KINDS.len() {
+        assert PROP_KINDS[i].index().to_u64() == i
+        assert PROP_KINDS[i].index() < PROP_KIND_COUNT
+    }
+}
+
+test "Material.index matches MATERIALS and is unique" {
+    assert MATERIALS.len() == MATERIAL_COUNT.to_u64()
+    for i in 0..MATERIALS.len() {
+        assert MATERIALS[i].index().to_u64() == i
+        assert MATERIALS[i].index() < MATERIAL_COUNT
+    }
+}

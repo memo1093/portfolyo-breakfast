@@ -1,0 +1,17 @@
+Package {
+    name: "app"
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "host", allow_ffi: true }
+        Dep { name: "mesh" }
+        Dep { name: "props" }
+        Dep { name: "world" }
+        Dep { name: "car" }
+        Dep { name: "camera" }
+        Dep { name: "fx" }
+        Dep { name: "gfx", allow_ffi: true }
+        Dep { name: "content" }
+        Dep { name: "math", source: .Blood, caps: [] }
+    ]
+    ffi: Ffi { symbols: ["game_*"] }
+}

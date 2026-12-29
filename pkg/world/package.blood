@@ -1,0 +1,8 @@
+Package {
+    name: "world"
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "math", source: .Blood, caps: [] }
+        Dep { name: "noise", source: .Blood, caps: [] }
+    ]
+}

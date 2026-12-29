@@ -1,0 +1,4 @@
+Package {
+    name: "host"
+    ffi: Ffi { symbols: ["gl_*", "ui_*"], common: Link { ld_flags: ["--allow-undefined"] } }
+}

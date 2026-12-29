@@ -1,0 +1,263 @@
+/// Types shared between packages. Changing one is the lead's call.
+///
+/// Conventions: y is up and the driving surface is y = 0. A `Vec2` on the table is (x, z).
+/// Yaw 0 faces +z and grows towards +x, so `Mat4.from_rotation_y(yaw)` turns a model that
+/// faces +z. Angles are radians, lengths are table units, times are seconds.
+namespace core
+
+/// Floats per mesh vertex: position 3, normal 3, uv 2, colour 3.
+pub const VERTEX_FLOATS: u64 = 11
+
+/// Floats per live particle: position 3, size 1, rgba 4.
+pub const PARTICLE_FLOATS: u64 = 8
+
+pub struct MeshData {
+    pub verts: Vec<f32>
+    pub indices: Vec<u32>
+}
+
+@derive(Copy, Eq, Show)
+pub enum PropKind {
+    Car
+    Wheel
+    Table
+    Track
+    EggPlate
+    Pancakes
+    ToastRack
+    SpiceSet
+    CerealBowl
+    Teapot
+    Salt
+    Pepper
+    Glass
+    SugarCube
+    Olive
+    Tomato
+    Butter
+    Spoon
+    BoostStrip
+    Fork
+    Knife
+    Tray
+    MilkPuddle
+    HoneyJar
+    StartLine
+}
+
+pub const PROP_KIND_COUNT: u32 = 25
+
+/// Every kind in `index` order, so `PROP_KINDS[k.index()] == k`.
+pub const PROP_KINDS: [PropKind; 25] = [
+    .Car, .Wheel, .Table, .Track, .EggPlate, .Pancakes, .ToastRack, .SpiceSet, .CerealBowl,
+    .Teapot, .Salt, .Pepper, .Glass, .SugarCube, .Olive, .Tomato, .Butter, .Spoon, .BoostStrip,
+    .Fork, .Knife, .Tray, .MilkPuddle, .HoneyJar, .StartLine,
+]
+
+/// The kind's mesh slot in the renderer.
+pub fn PropKind.index(k: PropKind) -> u32 {
+    match k {
+        .Car => 0
+        .Wheel => 1
+        .Table => 2
+        .Track => 3
+        .EggPlate => 4
+        .Pancakes => 5
+        .ToastRack => 6
+        .SpiceSet => 7
+        .CerealBowl => 8
+        .Teapot => 9
+        .Salt => 10
+        .Pepper => 11
+        .Glass => 12
+        .SugarCube => 13
+        .Olive => 14
+        .Tomato => 15
+        .Butter => 16
+        .Spoon => 17
+        .BoostStrip => 18
+        .Fork => 19
+        .Knife => 20
+        .Tray => 21
+        .MilkPuddle => 22
+        .HoneyJar => 23
+        .StartLine => 24
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Material {
+    Matte
+    Glossy
+    Glass
+    Cloth
+    Honey
+    Tea
+    BoostArrows
+    Mirror
+    Milk
+}
+
+pub const MATERIAL_COUNT: u32 = 9
+
+/// Every material in `index` order.
+pub const MATERIALS: [Material; 9] = [
+    .Matte, .Glossy, .Glass, .Cloth, .Honey, .Tea, .BoostArrows, .Mirror, .Milk,
+]
+
+pub fn Material.index(m: Material) -> u32 {
+    match m {
+        .Matte => 0
+        .Glossy => 1
+        .Glass => 2
+        .Cloth => 3
+        .Honey => 4
+        .Tea => 5
+        .BoostArrows => 6
+        .Mirror => 7
+        .Milk => 8
+    }
+}
+
+/// One mesh to draw. `mesh` is the slot it was uploaded to.
+@derive(Copy)
+pub struct DrawItem {
+    pub mesh: u32
+    pub material: Material
+    pub model: math.Mat4
+    pub tint: math.Vec3
+}
+
+@derive(Copy, Eq, Show)
+pub enum ColliderShape { Circle, Box }
+
+/// A solid obstacle. `Circle` uses `radius`; `Box` uses `half` and `yaw`.
+@derive(Copy)
+pub struct Collider {
+    pub shape: ColliderShape
+    pub pos: math.Vec2
+    pub radius: f32
+    pub half: math.Vec2
+    pub yaw: f32
+    pub height: f32
+}
+
+@derive(Copy, Eq, Show)
+pub enum SurfaceKind { Cloth, Track, Butter, Boost, Ramp }
+
+@derive(Copy)
+pub struct SurfaceZone {
+    pub kind: SurfaceKind
+    pub pos: math.Vec2
+    pub half: math.Vec2
+    pub yaw: f32
+}
+
+@derive(Copy)
+pub struct Station {
+    pub section: u32
+    pub pos: math.Vec2
+    pub radius: f32
+    pub yaw: f32
+}
+
+/// A closed loop of evenly spaced centre points; the last joins the first.
+pub struct Track {
+    pub points: Vec<math.Vec2>
+    pub width: f32
+}
+
+@derive(Copy)
+pub struct Placed {
+    pub kind: PropKind
+    pub pos: math.Vec3
+    pub yaw: f32
+    pub scale: f32
+    pub tint: math.Vec3
+}
+
+/// A prop the car can knock about. `pos` is the point under it; `roll` turns it about its own
+/// x axis through its centre, `radius` above `pos`.
+@derive(Copy)
+pub struct DynProp {
+    pub kind: PropKind
+    pub pos: math.Vec3
+    pub vel: math.Vec3
+    pub yaw: f32
+    pub roll: f32
+    pub radius: f32
+    pub mass: f32
+    pub awake: bool
+}
+
+/// A whole table. `statics` holds everything drawn that never moves (station dishes, obstacles,
+/// zone visuals, the start line) except the table and the track, which `app` draws itself.
+pub struct Layout {
+    pub seed: u64
+    pub half_x: f32
+    pub half_z: f32
+    pub track: Track
+    pub stations: Vec<Station>
+    pub statics: Vec<Placed>
+    pub colliders: Vec<Collider>
+    pub zones: Vec<SurfaceZone>
+    pub dyn_props: Vec<DynProp>
+    pub spawn: math.Vec2
+    pub spawn_yaw: f32
+    pub mirror_zones: Vec<SurfaceZone>
+}
+
+/// `steer` is -1 (left) to 1 (right). `BUTTON_RESET` is set only on the frame it was pressed.
+@derive(Copy)
+pub struct Input {
+    pub steer: f32
+    pub throttle: f32
+    pub brake: f32
+    pub buttons: u32
+}
+
+pub const BUTTON_RESET: u32 = 1
+pub const BUTTON_HOP: u32 = 2
+
+/// `wheel_spin` is an angle; `respawned` is true only for the step that put the car back.
+@derive(Copy)
+pub struct CarState {
+    pub pos: math.Vec3
+    pub yaw: f32
+    pub pitch: f32
+    pub roll: f32
+    pub vel: math.Vec3
+    pub speed: f32
+    pub steer: f32
+    pub wheel_spin: f32
+    pub drift: f32
+    pub surface: SurfaceKind
+    pub airborne: bool
+    pub falling: bool
+    pub respawned: bool
+}
+
+@derive(Copy)
+pub struct CameraState {
+    pub eye: math.Vec3
+    pub target: math.Vec3
+    pub fov_y: f32
+    pub aspect: f32
+    pub view: math.Mat4
+    pub proj: math.Mat4
+    pub view_proj: math.Mat4
+}
+
+@derive(Copy, Eq, Show)
+pub enum ParticleKind { Crumb, SugarDust, SkidPuff, Steam, Sparkle, Poof }
+
+@derive(Copy)
+pub struct EmitRequest {
+    pub kind: ParticleKind
+    pub pos: math.Vec3
+    pub vel: math.Vec3
+    pub count: u32
+}
+
+@derive(Copy, Eq, Show)
+pub enum Quality { High, Low }

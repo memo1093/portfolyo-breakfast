@@ -1,0 +1,28 @@
+/// Pastel colours and easing curves.
+namespace core
+
+pub const CREAM: math.Vec3 = math.Vec3 { x: 0.98, y: 0.94, z: 0.86 }
+pub const PEACH: math.Vec3 = math.Vec3 { x: 0.98, y: 0.78, z: 0.67 }
+pub const BLUSH: math.Vec3 = math.Vec3 { x: 0.96, y: 0.71, z: 0.75 }
+pub const CORAL: math.Vec3 = math.Vec3 { x: 0.94, y: 0.50, z: 0.45 }
+pub const BUTTER: math.Vec3 = math.Vec3 { x: 0.99, y: 0.89, z: 0.57 }
+pub const HONEY: math.Vec3 = math.Vec3 { x: 0.95, y: 0.69, z: 0.30 }
+pub const MINT: math.Vec3 = math.Vec3 { x: 0.71, y: 0.89, z: 0.79 }
+pub const SAGE: math.Vec3 = math.Vec3 { x: 0.60, y: 0.73, z: 0.56 }
+pub const SKY: math.Vec3 = math.Vec3 { x: 0.68, y: 0.84, z: 0.94 }
+pub const LILAC: math.Vec3 = math.Vec3 { x: 0.80, y: 0.75, z: 0.92 }
+pub const TOAST: math.Vec3 = math.Vec3 { x: 0.82, y: 0.62, z: 0.42 }
+pub const COCOA: math.Vec3 = math.Vec3 { x: 0.42, y: 0.31, z: 0.28 }
+pub const STEEL: math.Vec3 = math.Vec3 { x: 0.78, y: 0.81, z: 0.86 }
+pub const WHITE: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+
+pub fn ease_in_out(t: f32) -> f32 { std.f32.smoothstep(0.0, 1.0, t) }
+
+pub fn ease_out(t: f32) -> f32 {
+    let k = 1.0 - std.f32.clamp(t, 0.0, 1.0)
+    1.0 - k * k * k
+}
+
+/// The share of the way to a target covered in `dt` when closing in at `rate` per second.
+/// The same at any frame rate: `x = std.f32.lerp(x, target, core.approach(rate, dt))`.
+pub fn approach(rate: f32, dt: f32) -> f32 { 1.0 - std.f32.exp(-rate * dt) }

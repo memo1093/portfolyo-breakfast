@@ -1,0 +1,8 @@
+Package {
+    name: "gfx"
+    deps: [
+        Dep { name: "core" }
+        Dep { name: "host", allow_ffi: true }
+        Dep { name: "math", source: .Blood, caps: [] }
+    ]
+}
