@@ -1,0 +1,66 @@
+# Breakfast Table
+
+A portfolio you drive through: a toy car on a breakfast table, with a card of text at each of six dishes. The game and its renderer are written in [Blood](https://blood-lang.org) and compiled to WebAssembly. `web/host.js` passes WebGL2 calls, input and text between the wasm module and the page.
+
+## Setup
+
+- Blood 0.0.26 and LLVM (clang, `wasm-ld`). The scripts look in `D:\Tools\Blood\bin` and `C:\Program Files\LLVM\bin`; set `BLOOD_BIN` and `LLVM_BIN` if yours are elsewhere.
+- Node 20 or newer. There are no npm dependencies.
+
+## Commands
+
+| Command | Does |
+|---|---|
+| `npm run build` | Builds `web/breakfast.wasm`. Commit it: Vercel serves it as it is. |
+| `npm test` | Runs the Blood tests and `tests/smoke.mjs`, which plays the built wasm against a stub page. Build first. |
+| `npm run dev` | Serves `web/` at http://localhost:5173/ |
+
+Page options: `?seed=5` picks the table, `?lang=tr` or `?lang=en` the language, and `?debug` logs WebGL errors after every frame.
+
+For quick feedback, put both `bin` folders on `PATH` and run `blood check`.
+
+## Packages
+
+| Package | Job |
+|---|---|
+| `host` | Every import from the page: `host.Gl`, `host.Ui`, and WebGL constants in `host.gl` |
+| `core` | Shared types, prop sizes, palette, easing, table geometry |
+| `mesh` | `MeshBuilder` and its shapes |
+| `props` | The mesh and material of each `PropKind` |
+| `world` | Seed to `Layout`, and questions about it |
+| `car` | Driving, collisions, knocked props |
+| `camera` | Chase camera and culling test |
+| `fx` | Particles, ambient effects, mirrored camera |
+| `gfx` | The renderer |
+| `content` | Card and interface text in Turkish and English |
+| `app` | The exports, the `Game` value and the frame loop |
+
+The design and plan are in `docs/superpowers/`. The plan's "Shared contracts" section lists every public signature and the conventions the packages rely on.
+
+## Blood notes
+
+Learned with Blood 0.0.26 on Windows.
+
+**Tools**
+
+- `blood check` takes about 1.5 s, all tests 4 s and a wasm build 4 s. `blood --all-errors check` lists every error instead of the first few.
+- A package folder with no `.blood` source file besides `package.blood` fails the whole workspace.
+- Tests need `--engine vm`: native tests can't link here. Run one with `blood test --engine vm -k "part of its name"`.
+- `blood lint` prints advice about large `Copy` structs (`CameraState`, `DrawItem`). They are `Copy` on purpose.
+
+**Language**
+
+- Tests sit in `*_tests.blood` in the package's own namespace, so they can call `priv` functions: `test "name" { assert x == y }`. Helpers there are plain `fn`s.
+- `priv fn name` is visible to every file of its package. `priv fn Type.name` is visible only in its own file, so share helpers as free functions.
+- `mut` is repeated at the call, `f(mut v)`, but not on a method's receiver: `v.push(x)`. `f(mut g.car, g.layout, mut g.emits)` is fine, because separate fields don't conflict.
+- A `Vec<T>` parameter without `mut` or `move` is borrowed. You can read and loop over it, but storing it needs `.clone()`.
+- A `Vec<T>` passes as a `[T]` argument as it is. For a struct field or an `extern` call, write `v.view_of()`.
+- A struct can hold `[T]` views, as `gfx.Frame` does, while nothing changes the `Vec`s behind them.
+- `for x in xs` borrows, `for x in mut xs` edits in place, and `v.retain { x => keep(x) }` filters.
+- `v[i] = x` works for `Copy` values. `let x = v[i]` is a view of the element.
+- A list literal needs a type from somewhere: `for a in [0.0f32, 1.0]`.
+- Counting set bits is `x.popcount()`.
+- Integer arithmetic traps on overflow, including `u32` below 0. Float to integer conversion never traps; it stops at the limits, and NaN gives 0.
+- `std.f32.clamp(x, lo, hi)` traps if `lo > hi`.
+- GLSL goes in `r#"..."#`. `#version 300 es` must come directly after the opening quote.
+- A function that calls the page needs `needs { host.Gl }`, and so does everything that calls it. Only `app`, `gfx` and `host` are allowed to.

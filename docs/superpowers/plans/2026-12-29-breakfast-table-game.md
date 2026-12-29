@@ -61,67 +61,100 @@ vercel.json  package.json  .gitignore  README.md  package.lock
 
 Every package has its tests in a sibling `*_tests.blood`.
 
-## Shared contracts (`core`) — realised as compiling Blood in Task 0
+## Shared contracts — as built in Task 0
 
-Names and fields are fixed; Task 0 may adjust spelling only where Blood forces it and must then update this section.
+These match the code in `pkg/` exactly. A shared type or public signature changes only via the lead. All names below are `pub`; constants are in capitals.
 
 ```
-VERTEX_FLOATS = 11                       // pos3, normal3, uv2, color3
+VERTEX_FLOATS = 11                       // u64; pos3, normal3, uv2, color3
 MeshData   { verts: Vec<f32>, indices: Vec<u32> }
 PropKind   enum: Car, Wheel, Table, Track, EggPlate, Pancakes, ToastRack, SpiceSet, CerealBowl, Teapot,
                  Salt, Pepper, Glass, SugarCube, Olive, Tomato, Butter, Spoon, BoostStrip, Fork, Knife,
-                 Tray, MilkPuddle, HoneyJar, StartLine;   PropKind.index(k) -> u32, PROP_KIND_COUNT
-Material   enum: Matte, Glossy, Glass, Cloth, Honey, Tea, BoostArrows, Mirror, Milk;  Material.index(m) -> u32
+                 Tray, MilkPuddle, HoneyJar, StartLine
+           PropKind.index(k) -> u32, PROP_KIND_COUNT: u32, PROP_KINDS: [PropKind; 25] in index order
+Material   enum: Matte, Glossy, Glass, Cloth, Honey, Tea, BoostArrows, Mirror, Milk
+           Material.index(m) -> u32, MATERIAL_COUNT: u32, MATERIALS: [Material; 9]
 DrawItem   { mesh: u32, material: Material, model: math.Mat4, tint: math.Vec3 }
 ColliderShape enum: Circle, Box
-Collider   { shape, pos: Vec2, radius: f32, half: Vec2, yaw: f32, height: f32 }
+Collider   { shape: ColliderShape, pos: Vec2, radius: f32, half: Vec2, yaw: f32, height: f32 }
 SurfaceKind enum: Cloth, Track, Butter, Boost, Ramp
-SurfaceZone { kind: SurfaceKind, pos: Vec2, half: Vec2, yaw: f32 }
+SurfaceZone { kind: SurfaceKind, pos: Vec2, half: Vec2, yaw: f32 } ;  SurfaceZone.contains(z, p: Vec2) -> bool
 Station    { section: u32, pos: Vec2, radius: f32, yaw: f32 }
-Track      { points: Vec<Vec2>, width: f32 }            // closed loop, evenly spaced
+Track      { points: Vec<Vec2>, width: f32 }            // closed loop, evenly spaced, first point not repeated
 Placed     { kind: PropKind, pos: Vec3, yaw: f32, scale: f32, tint: Vec3 }
 DynProp    { kind: PropKind, pos: Vec3, vel: Vec3, yaw: f32, roll: f32, radius: f32, mass: f32, awake: bool }
 Layout     { seed: u64, half_x: f32, half_z: f32, track: Track, stations: Vec<Station>, statics: Vec<Placed>,
              colliders: Vec<Collider>, zones: Vec<SurfaceZone>, dyn_props: Vec<DynProp>,
              spawn: Vec2, spawn_yaw: f32, mirror_zones: Vec<SurfaceZone> }
-Input      { steer: f32, throttle: f32, brake: f32, buttons: u32 }      // steer −1..1
+Input      { steer: f32, throttle: f32, brake: f32, buttons: u32 }      // steer −1..1; BUTTON_RESET, BUTTON_HOP
 CarState   { pos: Vec3, yaw: f32, pitch: f32, roll: f32, vel: Vec3, speed: f32, steer: f32, wheel_spin: f32,
              drift: f32, surface: SurfaceKind, airborne: bool, falling: bool, respawned: bool }
 CameraState{ eye: Vec3, target: Vec3, fov_y: f32, aspect: f32, view: Mat4, proj: Mat4, view_proj: Mat4 }
 ParticleKind enum: Crumb, SugarDust, SkidPuff, Steam, Sparkle, Poof
 EmitRequest{ kind: ParticleKind, pos: Vec3, vel: Vec3, count: u32 }
-PARTICLE_FLOATS = 8                      // pos3, size, rgba
+PARTICLE_FLOATS = 8                      // u64; pos3, size, rgba
 Quality    enum: High, Low
+```
+
+Added in `core` so that packages built in parallel agree on sizes and directions:
+
+```
+prop_size(k: PropKind) -> Vec3           // half width, full height, half length at scale 1
+station_prop(section: u32) -> PropKind ; SECTION_COUNT = 6
+TABLE_HALF_X, TABLE_HALF_Z, TABLE_THICKNESS, MIRROR_Y, CAR_RADIUS, WHEEL_RADIUS, WHEEL_X, WHEEL_Z
+forward(yaw) -> Vec3 ; yaw_of(d: Vec2) -> f32 ; ground(p: Vec3) -> Vec2 ; lift(p: Vec2, y) -> Vec3
+to_local(p: Vec2, pos: Vec2, yaw) -> Vec2 ; from_local(l: Vec2, pos: Vec2, yaw) -> Vec2
+approach(rate, dt) -> f32 ; ease_in_out(t) ; ease_out(t) ; pastel colours (CREAM, PEACH, …)
 ```
 
 Public signatures (bodies are grey-box in Task 0, real in Tasks 1–5):
 
 ```
-mesh.MeshBuilder.new() / .finish() -> core.MeshData ;  shapes: box, rounded_box, cylinder, sphere, torus,
-     lathe(profile: [Vec2], segments: u32, color: Vec3), ribbon(path: [Vec2], width: f32, y: f32, color: Vec3)
+mesh.MeshBuilder.new() -> MeshBuilder ;  .finish(move b) -> core.MeshData
+  .box(mut b, center: Vec3, half: Vec3, color: Vec3)
+  .rounded_box(mut b, center: Vec3, half: Vec3, radius: f32, color: Vec3)
+  .cylinder(mut b, base: Vec3, radius: f32, height: f32, segments: u32, color: Vec3)
+  .sphere(mut b, center: Vec3, radius: f32, segments: u32, color: Vec3)
+  .torus(mut b, center: Vec3, radius: f32, tube: f32, segments: u32, color: Vec3)
+  .lathe(mut b, profile: [Vec2], segments: u32, color: Vec3)
+  .ribbon(mut b, path: [Vec2], width: f32, y: f32, color: Vec3)
 props.build(kind: core.PropKind) -> core.MeshData
 props.material(kind: core.PropKind) -> core.Material
 props.track_mesh(track: core.Track) -> core.MeshData
 world.generate(seed: u64) -> core.Layout
 world.station_at(l: core.Layout, p: Vec2) -> Option<u32>            // section id if inside a radius
+world.nearest_on_track(track: core.Track, p: Vec2) -> (Vec2, f32)   // point, yaw along the loop; added
 car.new_car(l: core.Layout) -> core.CarState
 car.step(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyn: Vec<core.DynProp>,
          mut emits: Vec<core.EmitRequest>, dt: f32)
 camera.new_camera(aspect: f32) -> core.CameraState
 camera.update(mut cam: core.CameraState, car: core.CarState, focus: Option<Vec2>, dt: f32)
 camera.visible(cam: core.CameraState, center: Vec3, radius: f32) -> bool
-fx.Particles.new(capacity: u32) ; fx.Particles.step(mut p, emits: [core.EmitRequest], dt: f32)
-fx.Particles.write(p, mut out: Vec<f32>)                             // PARTICLE_FLOATS per live particle
+fx.Particles.new(capacity: u32) -> Particles ; fx.Particles.step(mut p, emits: [core.EmitRequest], dt: f32)
+fx.Particles.write(p, mut out: Vec<f32>)                            // appends PARTICLE_FLOATS per live particle
 fx.ambient(l: core.Layout, time: f32, mut emits: Vec<core.EmitRequest>)   // steam etc.
 fx.mirror_view(cam: core.CameraState, plane_y: f32) -> core.CameraState
-gfx.Renderer.new(quality: core.Quality) needs { host.Gl }
+gfx.Renderer.new(quality: core.Quality) -> Renderer needs { host.Gl }
 gfx.Renderer.upload(mut r, slot: u32, m: core.MeshData) needs { host.Gl }
 gfx.Renderer.resize(mut r, w: u32, h: u32) needs { host.Gl }
 gfx.Renderer.render(mut r, f: gfx.Frame) needs { host.Gl }
-     gfx.Frame { camera, mirror_camera, items: [core.DrawItem], particles: [f32], time: f32, mirror_y: f32 }
+     gfx.Frame { camera: core.CameraState, mirror_camera: core.CameraState, items: [core.DrawItem],
+                 particles: [f32], time: f32, mirror_y: f32 }
 content.card_title(section: u32, lang: u32) -> str ;  content.card_body(section: u32, lang: u32) -> str
-content.ui_text(key: content.UiKey, lang: u32) -> str
+content.ui_text(key: content.UiKey, lang: u32) -> str ;  content.UI_KEYS: [UiKey; N] ; LANG_TR, LANG_EN
 ```
+
+Conventions the packages rely on:
+
+- **Axes:** y is up, the driving surface is y = 0, and a table `Vec2` is (x, z). Yaw 0 faces +z and grows towards +x, so turning right makes yaw smaller.
+- **Meshes** (Task 1) fit `core.prop_size`, stand on y = 0 over the origin and face +z, with counter-clockwise front faces. The wheel's axle lies along x. The table mesh is `TABLE_THICKNESS` tall; `app` lowers it so its top is y = 0. `app` places the four wheels, so the `Car` mesh has none.
+- **Layout** (Task 2): `statics` holds everything visible that never moves: each station's dish (`core.station_prop(section)`, at the station's `pos`), solid obstacles, the visuals of butter, boost, ramp and mirror zones, and `StartLine`. `app` adds the table, track, car, wheels and `dyn_props` itself. A dish appears once only: `app` finds it by its kind to make it bounce.
+- **Car** (Task 3): `BUTTON_RESET` and `BUTTON_HOP` are set only on the frame they were pressed. `car.step` puts a lost or reset car back at `spawn` and sets `respawned`. `app` knows which stations were visited, so it then moves the car to the track beside the last one. `DynProp.roll` turns a prop about its local x axis through its centre, `radius` above `pos`.
+- **Camera** (Task 3): `app` sets `cam.aspect`; `camera.update` must use it. When `car.respawned` is true, jump instead of easing.
+- **Effects** (Task 4): `app` calls `fx.ambient` 30 times per second of game time whatever the frame rate. `app` emits `Crumb` and `Sparkle` when a dish is found, and a `Sparkle` now and then over each undiscovered dish, because `fx.ambient` can't know which those are.
+- **Renderer** (Task 4): mesh slots are `PropKind.index` values. `items` holds what the main or the mirrored camera can see. `app` starts at `Low` on small screens and builds a new `Renderer` at `Low` if the first 2 seconds run below 40 fps.
+- **Interface text** (Task 5): `app` sends every entry of `UI_KEYS`, numbered by its place in the list, so keys can be added without touching `app`. `ToastFound` and `ToastAll` must stay. Keep `UI_KEYS` in `web/host.js` in the same order.
+- **Sizes** passed to `game_init` and `game_resize` are drawing-buffer pixels.
 
 ## Review Focus
 
