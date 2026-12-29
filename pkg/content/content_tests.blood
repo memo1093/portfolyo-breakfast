@@ -1,0 +1,15 @@
+namespace content
+
+test "every card and interface text exists in both languages" {
+    for lang in [LANG_TR, LANG_EN] {
+        for section in 0..core.SECTION_COUNT {
+            assert !card_title(section, lang).is_empty()
+            assert !card_body(section, lang).is_empty()
+        }
+        for key in UI_KEYS { assert !ui_text(key, lang).is_empty() }
+    }
+}
+
+test "Turkish letters survive" {
+    assert card_title(5, LANG_TR) == "İletişim"
+}

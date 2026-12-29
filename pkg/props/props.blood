@@ -1,0 +1,70 @@
+/// What every object looks like. Grey-box: one tinted box or cylinder per kind.
+///
+/// A mesh fits `core.prop_size` at scale 1, stands on y = 0 over the origin and faces +z.
+namespace props
+
+pub fn build(kind: core.PropKind) -> core.MeshData {
+    let size = core.prop_size(kind)
+    let b = mesh.MeshBuilder.new()
+    if is_round(kind) {
+        b.cylinder(math.Vec3.ZERO, size.x, size.y, 24, color(kind))
+    } else {
+        b.box(math.Vec3.new(0.0, size.y * 0.5, 0.0), math.Vec3.new(size.x, size.y * 0.5, size.z), color(kind))
+    }
+    b.finish()
+}
+
+pub fn material(kind: core.PropKind) -> core.Material {
+    match kind {
+        .Table => .Cloth
+        .Glass => .Glass
+        .HoneyJar => .Honey
+        .BoostStrip => .BoostArrows
+        .Tray => .Mirror
+        .MilkPuddle => .Milk
+        .Car | .EggPlate | .CerealBowl | .Teapot | .Salt | .Pepper | .Olive | .Tomato | .Butter => .Glossy
+        .Spoon | .Fork | .Knife => .Glossy
+        .Wheel | .Track | .Pancakes | .ToastRack | .SpiceSet | .SugarCube | .StartLine => .Matte
+    }
+}
+
+pub fn track_mesh(track: core.Track) -> core.MeshData {
+    let b = mesh.MeshBuilder.new()
+    if track.points.len() > 0 {
+        let path = track.points.clone()
+        path.push(track.points[0])
+        b.ribbon(path.view_of(), track.width, 0.03, core.BLUSH)
+    }
+    b.finish()
+}
+
+priv fn is_round(kind: core.PropKind) -> bool {
+    kind is .EggPlate | .Pancakes | .CerealBowl | .Salt | .Pepper | .Glass | .Olive | .Tomato | .HoneyJar
+}
+
+priv fn color(kind: core.PropKind) -> math.Vec3 {
+    match kind {
+        .Car => core.CORAL
+        .Wheel => core.COCOA
+        .Table => core.CREAM
+        .Track => core.BLUSH
+        .EggPlate => core.WHITE
+        .Pancakes => core.HONEY
+        .ToastRack => core.TOAST
+        .SpiceSet => core.LILAC
+        .CerealBowl => core.SKY
+        .Teapot => core.MINT
+        .Salt => core.WHITE
+        .Pepper => core.COCOA
+        .Glass => core.SKY
+        .SugarCube => core.WHITE
+        .Olive => core.SAGE
+        .Tomato => core.CORAL
+        .Butter => core.BUTTER
+        .Spoon | .Fork | .Knife | .Tray => core.STEEL
+        .BoostStrip => core.PEACH
+        .MilkPuddle => core.WHITE
+        .HoneyJar => core.HONEY
+        .StartLine => core.LILAC
+    }
+}

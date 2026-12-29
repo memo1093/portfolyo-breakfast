@@ -1,0 +1,27 @@
+namespace fx
+
+test "the pool stays within capacity, writes whole particles and empties" {
+    let p = Particles.new(10)
+    let puff = core.EmitRequest { kind: .SkidPuff, pos: math.Vec3.ZERO, vel: math.Vec3.Y, count: 7 }
+    p.step([puff, puff], 0.01)
+    let out: Vec<f32> = []
+    p.write(mut out)
+    assert out.len() == 10 * core.PARTICLE_FLOATS
+    p.step([], 5.0)
+    out.clear()
+    p.write(mut out)
+    assert out.is_empty()
+}
+
+test "the mirrored eye is as far below the plane as the eye is above" {
+    let cam = core.CameraState {
+        eye: math.Vec3.new(1.0, 7.0, 2.0)
+        target: math.Vec3.ZERO
+        fov_y: 1.0
+        aspect: 1.0
+        view: math.Mat4.look_at_rh(math.Vec3.new(1.0, 7.0, 2.0), math.Vec3.ZERO, math.Vec3.Y)
+        proj: math.Mat4.perspective_rh_no(1.0, 1.0, 0.1, 100.0)
+        view_proj: math.Mat4.IDENTITY
+    }
+    assert (mirror_view(cam, 0.5).eye.y - -6.0).abs() < 0.001
+}

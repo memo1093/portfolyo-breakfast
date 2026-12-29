@@ -1,0 +1,43 @@
+/// Portfolio text and interface text. `lang` 0 is Turkish, anything else is English.
+///
+/// Card bodies use a small markup: `# heading`, `- bullet`, `[label](url)`, `` `tag` ``, and a
+/// blank line between paragraphs.
+namespace content
+
+pub const LANG_TR: u32 = 0
+pub const LANG_EN: u32 = 1
+
+pub fn card_title(section: u32, lang: u32) -> str {
+    if lang == LANG_TR { title_tr(section) } else { title_en(section) }
+}
+
+pub fn card_body(section: u32, lang: u32) -> str {
+    if lang == LANG_TR { body_tr(section) } else { body_en(section) }
+}
+
+/// Every piece of text the page shows outside the cards. The host knows each by its place in `UI_KEYS`.
+@derive(Copy, Eq, Show)
+pub enum UiKey {
+    Discovered
+    ReadAsList
+    CloseList
+    Reset
+    NewTable
+    HintKeys
+    HintTouch
+    RotatePhone
+    Crashed
+    Reload
+    ToastFound
+    ToastAll
+}
+
+/// Every key, in the order the host numbers them. `app` sends them all, so a new key needs no change there.
+pub const UI_KEYS: [UiKey; 12] = [
+    .Discovered, .ReadAsList, .CloseList, .Reset, .NewTable, .HintKeys, .HintTouch, .RotatePhone,
+    .Crashed, .Reload, .ToastFound, .ToastAll,
+]
+
+pub fn ui_text(key: UiKey, lang: u32) -> str {
+    if lang == LANG_TR { ui_tr(key) } else { ui_en(key) }
+}

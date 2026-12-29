@@ -1,0 +1,100 @@
+/// Seed to `core.Layout`. Grey-box: a fixed table where the seed only shuffles the obstacles.
+namespace world
+
+const TRACK_X: f32 = 38.0
+const TRACK_Z: f32 = 22.0
+const TRACK_POINTS: u64 = 96
+const STATION_RADIUS: f32 = 8.0
+
+/// How far a dish's centre stands outside the track's centre line.
+const STATION_OFFSET: f32 = 7.5
+
+pub fn generate(seed: u64) -> core.Layout {
+    let rng = std.rand.seeded(seed)
+    let stations: Vec<core.Station> = []
+    let statics: Vec<core.Placed> = []
+    let colliders: Vec<core.Collider> = []
+    for section in 0..core.SECTION_COUNT {
+        let turn = (section.to_f32() + 0.5) / core.SECTION_COUNT.to_f32()
+        let out = outward(turn)
+        let pos = oval(turn).add(out.scale(STATION_OFFSET))
+        let yaw = core.yaw_of(out.neg())
+        let kind = core.station_prop(section)
+        stations.push(core.Station { section, pos, radius: STATION_RADIUS, yaw })
+        statics.push(place(kind, pos, yaw))
+        colliders.push(circle(kind, pos))
+    }
+
+    let spawn = oval(0.0)
+    let spawn_yaw = core.yaw_of(oval(0.01).sub(spawn))
+    statics.push(place(.StartLine, spawn, spawn_yaw))
+
+    // Obstacles keep to the oval's infield, sugar cubes sit on the track between stations.
+    let kinds: [core.PropKind; 4] = [.Salt, .Pepper, .Glass, .HoneyJar]
+    for i in 0..12u64 {
+        let angle = (i.to_f32() + rng.range_f32(-0.25, 0.25)) / 12.0
+        let reach = if i % 2 == 0 { 0.62 } else { 0.3 }
+        let pos = oval(angle).scale(reach)
+        let kind = kinds[i % 4]
+        statics.push(place(kind, pos, 0.0))
+        colliders.push(circle(kind, pos))
+    }
+    let dyn_props: Vec<core.DynProp> = []
+    for i in 0..8u64 {
+        let pos = oval((i.to_f32() + 0.6) / 8.0).add(math.Vec2.new(rng.range_f32(-1.5, 1.5), rng.range_f32(-1.5, 1.5)))
+        dyn_props.push(core.DynProp {
+            kind: .SugarCube
+            pos: core.lift(pos, 0.0)
+            vel: math.Vec3.ZERO
+            yaw: rng.range_f32(0.0, std.f32.TAU)
+            roll: 0.0
+            radius: core.prop_size(.SugarCube).x
+            mass: 0.1
+            awake: false
+        })
+    }
+
+    core.Layout {
+        seed
+        half_x: core.TABLE_HALF_X
+        half_z: core.TABLE_HALF_Z
+        track: core.Track { points: [oval(i.to_f32() / TRACK_POINTS.to_f32()) for i in 0..TRACK_POINTS], width: 6.0 }
+        stations
+        statics
+        colliders
+        zones: []
+        dyn_props
+        spawn
+        spawn_yaw
+        mirror_zones: []
+    }
+}
+
+/// The section of the station whose radius covers `p`.
+pub fn station_at(l: core.Layout, p: math.Vec2) -> Option<u32> {
+    for s in l.stations {
+        if s.pos.distance(p) <= s.radius { return .Some(s.section) }
+    }
+    .None
+}
+
+/// The track's centre line, `turn` from 0 to 1 once around.
+priv fn oval(turn: f32) -> math.Vec2 {
+    let (s, c) = std.f32.sin_cos(turn * std.f32.TAU)
+    math.Vec2.new(c * TRACK_X, s * TRACK_Z)
+}
+
+priv fn outward(turn: f32) -> math.Vec2 {
+    let (s, c) = std.f32.sin_cos(turn * std.f32.TAU)
+    math.Vec2.new(c * TRACK_Z, s * TRACK_X).normalize_or_zero()
+}
+
+priv fn place(kind: core.PropKind, pos: math.Vec2, yaw: f32) -> core.Placed {
+    core.Placed { kind, pos: core.lift(pos, 0.0), yaw, scale: 1.0, tint: core.WHITE }
+}
+
+priv fn circle(kind: core.PropKind, pos: math.Vec2) -> core.Collider {
+    let size = core.prop_size(kind)
+    let radius = std.f32.max(size.x, size.z)
+    core.Collider { shape: .Circle, pos, radius, half: math.Vec2.splat(radius), yaw: 0.0, height: size.y }
+}

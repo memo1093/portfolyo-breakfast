@@ -1,0 +1,58 @@
+/// The chase camera. Grey-box: a fixed offset behind the car, eased.
+namespace camera
+
+const DISTANCE: f32 = 11.0
+const HEIGHT: f32 = 6.5
+const NEAR: f32 = 0.3
+const FAR: f32 = 260.0
+const FOV: f32 = 0.96
+
+pub fn new_camera(aspect: f32) -> core.CameraState {
+    let cam = core.CameraState {
+        eye: math.Vec3.new(0.0, HEIGHT, -DISTANCE)
+        target: math.Vec3.ZERO
+        fov_y: FOV
+        aspect
+        view: math.Mat4.IDENTITY
+        proj: math.Mat4.IDENTITY
+        view_proj: math.Mat4.IDENTITY
+    }
+    refresh(mut cam)
+    cam
+}
+
+/// Follows the car. `focus` is the station the car is at, if any. `cam.aspect` is set by the caller.
+pub fn update(mut cam: core.CameraState, car: core.CarState, focus: Option<math.Vec2>, dt: f32) {
+    let ahead = core.forward(car.yaw)
+    let eye = car.pos.sub(ahead.scale(DISTANCE)).add(math.Vec3.new(0.0, HEIGHT, 0.0))
+    let look = car.pos.add(ahead.scale(3.0)).add(math.Vec3.new(0.0, 1.0, 0.0))
+    let target = if focus is .Some(f) { look.lerp(core.lift(f, 1.0), 0.35) } else { look }
+    if car.respawned {
+        cam.eye = eye
+        cam.target = target
+    } else if dt > 0.0 {
+        cam.eye = cam.eye.lerp(eye, core.approach(4.0, dt))
+        cam.target = cam.target.lerp(target, core.approach(8.0, dt))
+    }
+    refresh(mut cam)
+}
+
+/// Whether a sphere can be on screen. May say yes for one just outside a corner of the view.
+pub fn visible(cam: core.CameraState, center: math.Vec3, radius: f32) -> bool {
+    let rows = cam.view_proj.transpose()
+    let w = rows.w_axis
+    let p = center.extend(1.0)
+    for axis in [rows.x_axis, rows.y_axis, rows.z_axis] {
+        for plane in [w.add(axis), w.sub(axis)] {
+            if plane.dot(p) < -radius * plane.truncate().length() { return false }
+        }
+    }
+    true
+}
+
+priv fn refresh(mut cam: core.CameraState) {
+    let aspect = if cam.aspect > 0.0 && cam.aspect.is_finite() { cam.aspect } else { 1.0 }
+    cam.view = math.Mat4.look_at_rh(cam.eye, cam.target, math.Vec3.Y)
+    cam.proj = math.Mat4.perspective_rh_no(cam.fov_y, aspect, NEAR, FAR)
+    cam.view_proj = cam.proj.mul(cam.view)
+}

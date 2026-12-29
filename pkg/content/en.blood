@@ -1,0 +1,34 @@
+/// English text. Grey-box: placeholder cards.
+namespace content
+
+priv fn title_en(section: u32) -> str {
+    match section {
+        0 => "About"
+        1 => "Skills"
+        2 => "Experience"
+        3 => "Projects"
+        4 => "Education"
+        _ => "Contact"
+    }
+}
+
+priv fn body_en(section: u32) -> str {
+    "This is the ${title_en(section)} card.\n\n- The real text comes later."
+}
+
+priv fn ui_en(key: UiKey) -> str {
+    match key {
+        .Discovered => "discovered"
+        .ReadAsList => "Read as list"
+        .CloseList => "Back to the table"
+        .Reset => "Reset"
+        .NewTable => "New table"
+        .HintKeys => "Drive with WASD or the arrow keys. R puts you back."
+        .HintTouch => "Steer on the left, gas and brake on the right."
+        .RotatePhone => "Turn your phone sideways to play."
+        .Crashed => "The game stopped. Everything it had to say is below."
+        .Reload => "Reload"
+        .ToastFound => "Found a dish!"
+        .ToastAll => "You found all six!"
+    }
+}

@@ -1,0 +1,23 @@
+/// Ambient emitters and the mirrored camera.
+namespace fx
+
+/// Effects the table makes by itself, such as steam. Called 30 times per second of game time,
+/// whatever the frame rate. Grey-box: none.
+pub fn ambient(l: core.Layout, time: f32, mut emits: Vec<core.EmitRequest>) {
+    let _ = l.seed
+    let _ = time
+    let _ = emits.len()
+}
+
+/// `cam` reflected in the plane y = `plane_y`. Its triangles wind the other way round.
+pub fn mirror_view(cam: core.CameraState, plane_y: f32) -> core.CameraState {
+    let flip = math.Mat4.from_translation(math.Vec3.new(0.0, plane_y * 2.0, 0.0)).mul(math.Mat4.from_scale(math.Vec3.new(1.0, -1.0, 1.0)))
+    let view = cam.view.mul(flip)
+    core.CameraState {
+        eye: flip.transform_point3(cam.eye)
+        target: flip.transform_point3(cam.target)
+        view
+        view_proj: cam.proj.mul(view)
+        ..cam
+    }
+}

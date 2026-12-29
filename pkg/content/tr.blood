@@ -1,0 +1,34 @@
+/// Turkish text. Grey-box: placeholder cards.
+namespace content
+
+priv fn title_tr(section: u32) -> str {
+    match section {
+        0 => "Hakkımda"
+        1 => "Yetenekler"
+        2 => "Deneyim"
+        3 => "Projeler"
+        4 => "Eğitim"
+        _ => "İletişim"
+    }
+}
+
+priv fn body_tr(section: u32) -> str {
+    "Bu, ${title_tr(section)} kartı.\n\n- Asıl metin sonra gelecek."
+}
+
+priv fn ui_tr(key: UiKey) -> str {
+    match key {
+        .Discovered => "keşfedildi"
+        .ReadAsList => "Liste olarak oku"
+        .CloseList => "Masaya dön"
+        .Reset => "Sıfırla"
+        .NewTable => "Yeni masa"
+        .HintKeys => "WASD veya ok tuşlarıyla sür. R seni geri koyar."
+        .HintTouch => "Solda direksiyon, sağda gaz ve fren."
+        .RotatePhone => "Oynamak için telefonunu yan çevir."
+        .Crashed => "Oyun durdu. Anlatacağı her şey aşağıda."
+        .Reload => "Yeniden yükle"
+        .ToastFound => "Bir tabak buldun!"
+        .ToastAll => "Altısını da buldun!"
+    }
+}

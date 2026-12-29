@@ -1,0 +1,15 @@
+namespace camera
+
+test "sees what is ahead and not what is behind or far aside" {
+    let cam = new_camera(1.6)
+    assert visible(cam, math.Vec3.new(0.0, 0.0, 10.0), 1.0)
+    assert !visible(cam, math.Vec3.new(0.0, 6.0, -30.0), 1.0)
+    assert !visible(cam, math.Vec3.new(80.0, 0.0, 0.0), 1.0)
+    assert visible(cam, math.Vec3.new(80.0, 0.0, 0.0), 90.0)
+}
+
+test "a broken aspect still gives finite matrices" {
+    for aspect in [0.0f32, std.f32.NAN, 1000.0] {
+        assert new_camera(aspect).view_proj.is_finite()
+    }
+}

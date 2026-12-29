@@ -1,0 +1,117 @@
+/// The renderer. Grey-box: one lit pass, then particles; materials, the mirrored camera and the
+/// quality level are ignored.
+namespace gfx
+
+/// What one frame shows. `items` holds everything either camera can see. `particles` holds
+/// `core.PARTICLE_FLOATS` per particle. Reflecting surfaces lie at `mirror_y`.
+pub struct Frame {
+    pub camera: core.CameraState
+    pub mirror_camera: core.CameraState
+    pub items: [core.DrawItem]
+    pub particles: [f32]
+    pub time: f32
+    pub mirror_y: f32
+}
+
+pub struct Renderer {
+    priv quality: core.Quality
+    priv width: u32
+    priv height: u32
+    priv meshes: Vec<GpuMesh>
+    priv mesh_program: u32
+    priv u_view_proj: u32
+    priv u_model: u32
+    priv u_tint: u32
+    priv u_light: u32
+    priv particle_program: u32
+    priv u_view: u32
+    priv u_proj: u32
+    priv particle_array: u32
+    priv particle_buffer: u32
+}
+
+pub fn Renderer.new(quality: core.Quality) -> Renderer needs { host.Gl } {
+    let mesh_program = link(MESH_VS, MESH_FS)
+    let particle_program = link(PARTICLE_VS, PARTICLE_FS)
+    let particle_array = host.Gl.create_vertex_array()
+    let particle_buffer = host.Gl.create_buffer()
+    host.Gl.bind_vertex_array(particle_array)
+    host.Gl.bind_buffer(host.gl.ARRAY_BUFFER, particle_buffer)
+    let stride = core.PARTICLE_FLOATS.to_u32()
+    attribute(0, 4, stride, 0)
+    attribute(1, 4, stride, 4)
+    host.Gl.vertex_attrib_divisor(0, 1)
+    host.Gl.vertex_attrib_divisor(1, 1)
+    host.Gl.bind_vertex_array(0)
+    Renderer {
+        quality
+        width: 1
+        height: 1
+        meshes: []
+        mesh_program
+        u_view_proj: uniform(mesh_program, "u_view_proj")
+        u_model: uniform(mesh_program, "u_model")
+        u_tint: uniform(mesh_program, "u_tint")
+        u_light: uniform(mesh_program, "u_light")
+        particle_program
+        u_view: uniform(particle_program, "u_view")
+        u_proj: uniform(particle_program, "u_proj")
+        particle_array
+        particle_buffer
+    }
+}
+
+/// Puts a mesh in `slot`, replacing what was there.
+pub fn Renderer.upload(mut r: Renderer, slot: u32, m: core.MeshData) needs { host.Gl } {
+    let i = slot.to_u64()
+    while r.meshes.len() <= i { r.meshes.push(GpuMesh {}) }
+    delete_mesh(r.meshes[i])
+    r.meshes[i] = upload_mesh(m)
+}
+
+/// Sizes are drawing-buffer pixels, at least 1.
+pub fn Renderer.resize(mut r: Renderer, w: u32, h: u32) needs { host.Gl } {
+    r.width = std.num.max(w, 1)
+    r.height = std.num.max(h, 1)
+    host.Gl.viewport(0, 0, r.width, r.height)
+}
+
+pub fn Renderer.render(mut r: Renderer, f: Frame) needs { host.Gl } {
+    host.Gl.viewport(0, 0, r.width, r.height)
+    host.Gl.clear_color(core.SKY.x, core.SKY.y, core.SKY.z, 1.0)
+    host.Gl.depth_mask(1)
+    host.Gl.clear(host.gl.COLOR_BUFFER_BIT | host.gl.DEPTH_BUFFER_BIT)
+    host.Gl.enable(host.gl.DEPTH_TEST)
+    host.Gl.enable(host.gl.CULL_FACE)
+    host.Gl.disable(host.gl.BLEND)
+
+    host.Gl.use_program(r.mesh_program)
+    set_matrix(r.u_view_proj, f.camera.view_proj)
+    let light = math.Vec3.new(0.4, 0.8, -0.45).normalize_or_zero()
+    host.Gl.uniform3f(r.u_light, light.x, light.y, light.z)
+    for item in f.items {
+        let m = r.meshes.get_cloned(item.mesh.to_u64()) ?? GpuMesh {}
+        if m.count > 0 {
+            set_matrix(r.u_model, item.model)
+            host.Gl.uniform3f(r.u_tint, item.tint.x, item.tint.y, item.tint.z)
+            host.Gl.bind_vertex_array(m.array)
+            host.Gl.draw_elements(host.gl.TRIANGLES, m.count, host.gl.UNSIGNED_INT, 0)
+        }
+    }
+
+    let count = f.particles.len() / core.PARTICLE_FLOATS
+    if count > 0 {
+        host.Gl.enable(host.gl.BLEND)
+        host.Gl.blend_func(host.gl.SRC_ALPHA, host.gl.ONE_MINUS_SRC_ALPHA)
+        host.Gl.depth_mask(0)
+        host.Gl.use_program(r.particle_program)
+        set_matrix(r.u_view, f.camera.view)
+        set_matrix(r.u_proj, f.camera.proj)
+        host.Gl.bind_vertex_array(r.particle_array)
+        host.Gl.bind_buffer(host.gl.ARRAY_BUFFER, r.particle_buffer)
+        host.Gl.buffer_data_f32(host.gl.ARRAY_BUFFER, f.particles, host.gl.DYNAMIC_DRAW)
+        host.Gl.draw_arrays_instanced(host.gl.TRIANGLE_STRIP, 0, 4, count.to_u32())
+        host.Gl.depth_mask(1)
+    }
+    host.Gl.bind_vertex_array(0)
+}

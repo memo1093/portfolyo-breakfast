@@ -1,0 +1,16 @@
+namespace props
+
+test "every kind builds a mesh that stands on the ground" {
+    for k in core.PROP_KINDS {
+        let m = build(k)
+        assert m.verts.len() > 0 && m.verts.len() % core.VERTEX_FLOATS == 0
+        for v in 0..m.verts.len() / core.VERTEX_FLOATS {
+            assert m.verts[v * core.VERTEX_FLOATS + 1] >= 0.0
+        }
+    }
+}
+
+test "the track mesh closes its loop" {
+    let track = core.Track { points: [math.Vec2.ZERO, math.Vec2.X, math.Vec2.ONE], width: 0.1 }
+    assert track_mesh(track).indices.len() == 18
+}

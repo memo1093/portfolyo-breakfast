@@ -1,0 +1,88 @@
+/// The car. Grey-box: speed along the heading, no slip and no surfaces.
+namespace car
+
+const TOP_SPEED: f32 = 16.0
+const REVERSE_SPEED: f32 = 6.0
+const ACCELERATION: f32 = 12.0
+const BRAKING: f32 = 24.0
+const COASTING: f32 = 6.0
+const TURN_RATE: f32 = 2.2
+const GRAVITY: f32 = 25.0
+const FALL_DEPTH: f32 = 12.0
+const MAX_STEP: f32 = 0.01
+
+/// The longest time one call simulates; the rest of a longer `dt` is dropped.
+const MAX_DT: f32 = 0.25
+
+pub fn new_car(l: core.Layout) -> core.CarState {
+    core.CarState {
+        pos: core.lift(l.spawn, 0.0)
+        yaw: l.spawn_yaw
+        pitch: 0.0
+        roll: 0.0
+        vel: math.Vec3.ZERO
+        speed: 0.0
+        steer: 0.0
+        wheel_spin: 0.0
+        drift: 0.0
+        surface: .Cloth
+        airborne: false
+        falling: false
+        respawned: false
+    }
+}
+
+/// Moves the car and the props it knocks about, and asks for the particles they raise.
+pub fn step(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyns: Vec<core.DynProp>, mut emits: Vec<core.EmitRequest>, dt: f32) {
+    c.respawned = false
+    if inp.buttons & core.BUTTON_RESET != 0 {
+        respawn(mut c, l)
+        return
+    }
+    if !(dt > 0.0) { return }
+    let time = std.f32.min(dt, MAX_DT)
+    let steps = std.f32.ceil(time / MAX_STEP)
+    for _ in 0..steps.to_u32() {
+        substep(mut c, inp, l, mut dyns, time / steps)
+        if c.respawned { return }
+    }
+    if c.speed.abs() > TOP_SPEED * 0.6 && c.steer.abs() > 0.5 && !c.falling {
+        let behind = c.pos.sub(core.forward(c.yaw).scale(1.4))
+        emits.push(core.EmitRequest { kind: .SkidPuff, pos: behind, vel: math.Vec3.Y, count: 1 })
+    }
+}
+
+priv fn respawn(mut c: core.CarState, l: core.Layout) {
+    c = new_car(l)
+    c.respawned = true
+}
+
+priv fn substep(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyns: Vec<core.DynProp>, dt: f32) {
+    if c.falling {
+        c.vel.y -= GRAVITY * dt
+        c.pos = c.pos.add(c.vel.scale(dt))
+        if c.pos.y < -FALL_DEPTH { respawn(mut c, l) }
+        return
+    }
+    let target = if inp.throttle > 0.0 { TOP_SPEED * inp.throttle } else if inp.brake > 0.0 { -REVERSE_SPEED * inp.brake } else { 0.0 }
+    let slowing = target * c.speed < 0.0 || (inp.brake > 0.0 && c.speed > 0.0)
+    let rate = if slowing { BRAKING } else if target == 0.0 { COASTING } else { ACCELERATION }
+    c.speed += std.f32.clamp(target - c.speed, -rate * dt, rate * dt)
+    c.steer = std.f32.lerp(c.steer, inp.steer, core.approach(10.0, dt))
+    c.yaw -= c.steer * TURN_RATE * std.f32.clamp(c.speed / 6.0, -1.0, 1.0) * dt
+    c.wheel_spin = std.f32.rem_euclid(c.wheel_spin + c.speed / core.WHEEL_RADIUS * dt, std.f32.TAU)
+    c.vel = core.forward(c.yaw).scale(c.speed)
+    c.pos = c.pos.add(c.vel.scale(dt))
+
+    let at = core.ground(c.pos)
+    let clear = push_out(at, core.CAR_RADIUS, l.colliders)
+    if clear.distance(at) > 0.0 {
+        c.pos = core.lift(clear, 0.0)
+        c.speed *= std.f32.exp(-6.0 * dt)
+    }
+    step_props(mut dyns, c, l, dt)
+    if c.pos.x.abs() > l.half_x || c.pos.z.abs() > l.half_z {
+        c.falling = true
+        c.airborne = true
+    }
+}

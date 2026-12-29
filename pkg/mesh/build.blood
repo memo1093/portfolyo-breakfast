@@ -1,0 +1,37 @@
+/// Mesh building. Triangles wind counter-clockwise seen from outside.
+namespace mesh
+
+pub struct MeshBuilder {
+    priv verts: Vec<f32>
+    priv indices: Vec<u32>
+}
+
+pub fn MeshBuilder.new() -> MeshBuilder { MeshBuilder { verts: [], indices: [] } }
+
+pub fn MeshBuilder.finish(move b: MeshBuilder) -> core.MeshData {
+    let MeshBuilder { verts, indices } = move b
+    core.MeshData { verts, indices }
+}
+
+/// The index the next vertex gets.
+priv fn next_index(b: MeshBuilder) -> u32 { (b.verts.len() / core.VERTEX_FLOATS).to_u32() }
+
+priv fn push_vertex(mut b: MeshBuilder, p: math.Vec3, n: math.Vec3, uv: math.Vec2, c: math.Vec3) {
+    b.verts.push(p.x)
+    b.verts.push(p.y)
+    b.verts.push(p.z)
+    b.verts.push(n.x)
+    b.verts.push(n.y)
+    b.verts.push(n.z)
+    b.verts.push(uv.x)
+    b.verts.push(uv.y)
+    b.verts.push(c.x)
+    b.verts.push(c.y)
+    b.verts.push(c.z)
+}
+
+priv fn push_triangle(mut b: MeshBuilder, i: u32, j: u32, k: u32) {
+    b.indices.push(i)
+    b.indices.push(j)
+    b.indices.push(k)
+}

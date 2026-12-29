@@ -1,0 +1,115 @@
+/// Shapes that append to a `MeshBuilder`. Grey-box: only `box`, `cylinder` and `ribbon` are real;
+/// the others add the box that bounds them.
+namespace mesh
+
+/// One flat face around `center`. `u` cross `v` must point along `n`.
+priv fn push_quad(mut b: MeshBuilder, center: math.Vec3, u: math.Vec3, v: math.Vec3, n: math.Vec3, c: math.Vec3) {
+    let i = next_index(b)
+    push_vertex(mut b, center.sub(u).sub(v), n, math.Vec2.new(0.0, 0.0), c)
+    push_vertex(mut b, center.add(u).sub(v), n, math.Vec2.new(1.0, 0.0), c)
+    push_vertex(mut b, center.add(u).add(v), n, math.Vec2.new(1.0, 1.0), c)
+    push_vertex(mut b, center.sub(u).add(v), n, math.Vec2.new(0.0, 1.0), c)
+    push_triangle(mut b, i, i + 1, i + 2)
+    push_triangle(mut b, i, i + 2, i + 3)
+}
+
+pub fn MeshBuilder.box(mut b: MeshBuilder, center: math.Vec3, half: math.Vec3, color: math.Vec3) {
+    let x = math.Vec3.new(half.x, 0.0, 0.0)
+    let y = math.Vec3.new(0.0, half.y, 0.0)
+    let z = math.Vec3.new(0.0, 0.0, half.z)
+    push_quad(mut b, center.add(x), y, z, math.Vec3.X, color)
+    push_quad(mut b, center.sub(x), z, y, math.Vec3.NEG_X, color)
+    push_quad(mut b, center.add(y), z, x, math.Vec3.Y, color)
+    push_quad(mut b, center.sub(y), x, z, math.Vec3.NEG_Y, color)
+    push_quad(mut b, center.add(z), x, y, math.Vec3.Z, color)
+    push_quad(mut b, center.sub(z), y, x, math.Vec3.NEG_Z, color)
+}
+
+pub fn MeshBuilder.rounded_box(mut b: MeshBuilder, center: math.Vec3, half: math.Vec3, radius: f32, color: math.Vec3) {
+    let _ = radius
+    b.box(center, half, color)
+}
+
+/// An upright cylinder standing on `base`.
+pub fn MeshBuilder.cylinder(mut b: MeshBuilder, base: math.Vec3, radius: f32, height: f32, segments: u32, color: math.Vec3) {
+    let top = base.add(math.Vec3.new(0.0, height, 0.0))
+    let side = next_index(b)
+    for i in 0..segments + 1 {
+        let t = i.to_f32() / segments.to_f32()
+        let n = core.forward(t * std.f32.TAU)
+        push_vertex(mut b, base.add(n.scale(radius)), n, math.Vec2.new(t, 0.0), color)
+        push_vertex(mut b, top.add(n.scale(radius)), n, math.Vec2.new(t, 1.0), color)
+    }
+    for i in 0..segments {
+        let k = side + i * 2
+        push_triangle(mut b, k, k + 2, k + 3)
+        push_triangle(mut b, k, k + 3, k + 1)
+    }
+    push_disc(mut b, top, radius, segments, true, color)
+    push_disc(mut b, base, radius, segments, false, color)
+}
+
+priv fn push_disc(mut b: MeshBuilder, center: math.Vec3, radius: f32, segments: u32, up: bool, color: math.Vec3) {
+    let n = if up { math.Vec3.Y } else { math.Vec3.NEG_Y }
+    let hub = next_index(b)
+    push_vertex(mut b, center, n, math.Vec2.new(0.5, 0.5), color)
+    for i in 0..segments + 1 {
+        let d = core.forward(i.to_f32() / segments.to_f32() * std.f32.TAU)
+        let uv = math.Vec2.new(0.5 + d.x * 0.5, 0.5 + d.z * 0.5)
+        push_vertex(mut b, center.add(d.scale(radius)), n, uv, color)
+    }
+    for i in 0..segments {
+        if up {
+            push_triangle(mut b, hub, hub + 1 + i, hub + 2 + i)
+        } else {
+            push_triangle(mut b, hub, hub + 2 + i, hub + 1 + i)
+        }
+    }
+}
+
+pub fn MeshBuilder.sphere(mut b: MeshBuilder, center: math.Vec3, radius: f32, segments: u32, color: math.Vec3) {
+    let _ = segments
+    b.box(center, math.Vec3.splat(radius), color)
+}
+
+/// A flat-lying ring: `radius` to the middle of the tube, `tube` the tube's own radius.
+pub fn MeshBuilder.torus(mut b: MeshBuilder, center: math.Vec3, radius: f32, tube: f32, segments: u32, color: math.Vec3) {
+    let _ = segments
+    b.box(center, math.Vec3.new(radius + tube, tube, radius + tube), color)
+}
+
+/// Spins `profile`, points of (radius, height) from bottom to top, around the y axis.
+pub fn MeshBuilder.lathe(mut b: MeshBuilder, profile: [math.Vec2], segments: u32, color: math.Vec3) {
+    if profile.len() == 0 { return }
+    let lo = profile[0]
+    let hi = profile[0]
+    for p in profile {
+        lo = lo.min(p)
+        hi = hi.max(p)
+    }
+    if hi.x <= 0.0 || hi.y <= lo.y { return }
+    b.cylinder(math.Vec3.new(0.0, lo.y, 0.0), hi.x, hi.y - lo.y, segments, color)
+}
+
+/// A flat strip facing up along `path`, table points at height `y`. To close a loop, repeat its
+/// first point at the end. UV x runs across the strip and y along it, both 0 to 1.
+pub fn MeshBuilder.ribbon(mut b: MeshBuilder, path: [math.Vec2], width: f32, y: f32, color: math.Vec3) {
+    let n = path.len()
+    if n < 2 { return }
+    let closed = path[0].distance(path[n - 1]) < 0.001
+    let first = next_index(b)
+    for i in 0..n {
+        let before = if i > 0 { path[i - 1] } else if closed { path[n - 2] } else { path[0] }
+        let after = if i + 1 < n { path[i + 1] } else if closed { path[1] } else { path[n - 1] }
+        let d = after.sub(before).normalize_or_zero()
+        let left = math.Vec2.new(d.y, -d.x).scale(width * 0.5)
+        let t = i.to_f32() / (n - 1).to_f32()
+        push_vertex(mut b, core.lift(path[i].add(left), y), math.Vec3.Y, math.Vec2.new(0.0, t), color)
+        push_vertex(mut b, core.lift(path[i].sub(left), y), math.Vec3.Y, math.Vec2.new(1.0, t), color)
+    }
+    for i in 0..n - 1 {
+        let k = first + i.to_u32() * 2
+        push_triangle(mut b, k, k + 1, k + 3)
+        push_triangle(mut b, k, k + 3, k + 2)
+    }
+}

@@ -1,0 +1,64 @@
+/// Circles against the table's colliders, and the props the car knocks about.
+namespace car
+
+const PROP_FRICTION: f32 = 2.0
+
+/// `p` moved out of every collider a circle of `radius` there would touch.
+priv fn push_out(p: math.Vec2, radius: f32, colliders: [core.Collider]) -> math.Vec2 {
+    let at = p
+    for c in colliders {
+        // A box is handled as its nearest point, which a circle must stay `radius` away from.
+        let local = core.to_local(at, c.pos, c.yaw)
+        let (nearest, reach) = match c.shape {
+            .Circle => (c.pos, radius + c.radius)
+            .Box => (core.from_local(local.clamp(c.half.neg(), c.half), c.pos, c.yaw), radius)
+        }
+        let gap = at.sub(nearest)
+        if gap.length() < reach {
+            let inside = gap.length() < 0.0001
+            let away = if inside { core.ground(core.forward(c.yaw)) } else { gap.normalize_or_zero() }
+            let depth = if inside && c.shape == .Box { reach + c.half.y - local.y } else { reach - gap.length() }
+            at = at.add(away.scale(depth))
+        }
+    }
+    at
+}
+
+priv fn step_props(mut dyns: Vec<core.DynProp>, c: core.CarState, l: core.Layout, dt: f32) {
+    for d in mut dyns {
+        let gap = core.ground(d.pos).sub(core.ground(c.pos))
+        let reach = d.radius + core.CAR_RADIUS
+        if gap.length() < reach && d.pos.y > -1.0 {
+            let away = gap.normalize_or_zero()
+            d.pos = d.pos.add(core.lift(away.scale(reach - gap.length()), 0.0))
+            d.vel = core.lift(away.scale(c.speed.abs() * 1.3), 0.0)
+            d.awake = true
+        }
+        if d.awake {
+            step_prop(mut d, l, dt)
+        }
+    }
+}
+
+priv fn step_prop(mut d: core.DynProp, l: core.Layout, dt: f32) {
+    let off = d.pos.x.abs() > l.half_x || d.pos.z.abs() > l.half_z
+    if off {
+        d.vel.y -= 25.0 * dt
+    } else {
+        d.vel = d.vel.scale(std.f32.exp(-PROP_FRICTION * dt))
+    }
+    d.pos = d.pos.add(d.vel.scale(dt))
+    if off {
+        d.awake = d.pos.y > -40.0
+        return
+    }
+    d.pos = core.lift(push_out(core.ground(d.pos), d.radius, l.colliders), d.pos.y)
+    let speed = d.vel.length()
+    if speed > 0.1 {
+        d.yaw = core.yaw_of(core.ground(d.vel))
+        d.roll = std.f32.rem_euclid(d.roll + speed / d.radius * dt, std.f32.TAU)
+    } else {
+        d.vel = math.Vec3.ZERO
+        d.awake = false
+    }
+}

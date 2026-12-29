@@ -1,0 +1,27 @@
+namespace world
+
+test "a table has six stations with their dishes, off the edge and off the track" {
+    let l = generate(1)
+    assert l.stations.len() == 6
+    for s in l.stations {
+        assert station_at(l, s.pos) == .Some(s.section)
+        assert s.pos.x.abs() < l.half_x - 4.0 && s.pos.y.abs() < l.half_z - 4.0
+        let (near, _) = nearest_on_track(l.track, s.pos)
+        assert near.distance(s.pos) < s.radius
+        let dish = core.station_prop(s.section)
+        assert near.distance(s.pos) > l.track.width * 0.5 + core.prop_size(dish).x
+    }
+}
+
+test "the car starts clear of colliders and stations" {
+    let l = generate(0)
+    assert station_at(l, l.spawn) == .None
+    for c in l.colliders { assert c.pos.distance(l.spawn) > c.radius + core.CAR_RADIUS }
+}
+
+test "nearest_on_track faces along the loop" {
+    let l = generate(3)
+    let (at, yaw) = nearest_on_track(l.track, l.spawn)
+    assert at.distance(l.spawn) < 0.001
+    assert core.forward(yaw).dot(core.forward(l.spawn_yaw)) > 0.99
+}

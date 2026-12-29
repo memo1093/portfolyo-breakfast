@@ -1,0 +1,14 @@
+/// Questions about the track.
+namespace world
+
+/// The track point nearest to `p` and the yaw that follows the track from there.
+pub fn nearest_on_track(track: core.Track, p: math.Vec2) -> (math.Vec2, f32) {
+    let n = track.points.len()
+    if n == 0 { return (p, 0.0) }
+    let best: u64 = 0
+    for i in 1..n {
+        if track.points[i].distance_sq(p) < track.points[best].distance_sq(p) { best = i }
+    }
+    let here = track.points[best]
+    (here, core.yaw_of(track.points[(best + 1) % n].sub(here)))
+}
