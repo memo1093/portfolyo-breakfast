@@ -1,0 +1,117 @@
+/// Decisions the renderer makes before it calls WebGL: passes, the shadow camera and blobs.
+namespace gfx
+
+const SHADOW_SIZE: u32 = 2048
+
+/// The shadow map covers a square of twice this size, most of it ahead of the camera.
+const SHADOW_REACH: f32 = 36.0
+const SHADOW_AHEAD: f32 = 27.0
+
+/// Things flatter than this lie on the table and need no blob. Nothing wider than `BLOB_MAX` gets one.
+const BLOB_MIN_HEIGHT: f32 = 0.15
+const BLOB_MAX: f32 = 12.0
+
+/// A blob is gone once its object is this far up.
+const BLOB_FADE: f32 = 3.0
+
+/// Which pass draws a material. They run in this order.
+@derive(Copy, Eq, Show)
+priv enum Pass { Solid, Flow, Pool, Glass }
+
+priv fn pass_of(m: core.Material) -> Pass {
+    match m {
+        .Matte | .Glossy | .Cloth => .Solid
+        .Honey | .Tea | .BoostArrows => .Flow
+        .Mirror | .Milk => .Pool
+        .Glass => .Glass
+    }
+}
+
+/// Glass gets a blob instead, and the rest lies flat on the table.
+priv fn casts_shadow(m: core.Material) -> bool { m is .Matte | .Glossy }
+
+/// Towards the light.
+priv fn light_dir() -> math.Vec3 { math.Vec3.new(0.4, 0.8, -0.45).normalize_or_zero() }
+
+/// The light's view-projection for a camera at `eye`. It turns with nothing and moves in whole
+/// texels, so shadow edges stay put while the camera moves.
+priv fn shadow_view(eye: math.Vec3, target: math.Vec3) -> math.Mat4 {
+    let ahead = core.ground(target.sub(eye)).normalize_or_zero().scale(SHADOW_AHEAD)
+    let view = math.Mat4.look_to_rh(math.Vec3.ZERO, light_dir().neg(), math.Vec3.Y)
+    let middle = view.transform_point3(core.lift(core.ground(eye).add(ahead), 0.0))
+    let texel = SHADOW_REACH * 2.0 / SHADOW_SIZE.to_f32()
+    let x = std.f32.round(middle.x / texel) * texel
+    let y = std.f32.round(middle.y / texel) * texel
+    let r = SHADOW_REACH
+    math.Mat4.orthographic_rh_no(x - r, x + r, y - r, y + r, -middle.z - r, -middle.z + r).mul(view)
+}
+
+@derive(Copy)
+priv struct Bounds {
+    lo: math.Vec3 = math.Vec3.ZERO
+    hi: math.Vec3 = math.Vec3.ZERO
+}
+
+priv fn bounds_of(m: core.MeshData) -> Bounds {
+    let count = m.verts.len() / core.VERTEX_FLOATS
+    if count == 0 { return Bounds {} }
+    let lo = math.Vec3.splat(std.f32.INFINITY)
+    let hi = math.Vec3.splat(std.f32.NEG_INFINITY)
+    for i in 0..count {
+        let at = i * core.VERTEX_FLOATS
+        let p = math.Vec3.new(m.verts[at], m.verts[at + 1], m.verts[at + 2])
+        lo = lo.min(p)
+        hi = hi.max(p)
+    }
+    Bounds { lo, hi }
+}
+
+/// A soft dark ellipse on the table. `half.y` runs along the unit vector `along`.
+@derive(Copy)
+priv struct Blob {
+    center: math.Vec2
+    along: math.Vec2
+    half: math.Vec2
+    strength: f32
+}
+
+priv fn blob_under(item: core.DrawItem, b: Bounds) -> Option<Blob> {
+    if item.material == .Cloth || b.hi.y - b.lo.y < BLOB_MIN_HEIGHT { return .None }
+    let half = b.hi.sub(b.lo).scale(0.5)
+    let center = item.model.transform_point3(b.lo.add(half))
+    let x = item.model.transform_vector3(math.Vec3.new(half.x, 0.0, 0.0))
+    let y = item.model.transform_vector3(math.Vec3.new(0.0, half.y, 0.0))
+    let z = item.model.transform_vector3(math.Vec3.new(0.0, 0.0, half.z))
+
+    let bottom = center.y - x.y.abs() - y.y.abs() - z.y.abs()
+    if bottom < -1.0 || bottom >= BLOB_FADE { return .None }
+
+    // The z axis points nowhere useful once a prop has rolled onto its end; x stays level then.
+    let front = core.ground(z)
+    let along = if front.length() > z.length() * 0.5 {
+        front.normalize_or_zero()
+    } else {
+        math.Vec2.new(-x.z, x.x).normalize_or_zero()
+    }
+    let across = math.Vec2.new(along.y, -along.x)
+    let size = math.Vec2.new(reach(across, x, y, z), reach(along, x, y, z))
+    if size.x > BLOB_MAX || size.y > BLOB_MAX { return .None }
+    .Some(Blob {
+        center: core.ground(center)
+        along
+        half: size.scale(1.15).add(math.Vec2.splat(0.12))
+        strength: 1.0 - std.f32.max(bottom, 0.0) / BLOB_FADE
+    })
+}
+
+/// How far a box with these half axes extends along `d`.
+priv fn reach(d: math.Vec2, x: math.Vec3, y: math.Vec3, z: math.Vec3) -> f32 {
+    d.dot(core.ground(x)).abs() + d.dot(core.ground(y)).abs() + d.dot(core.ground(z)).abs()
+}
+
+/// Places of the glass items in `items`, farthest from `eye` first.
+priv fn glass_order(items: [core.DrawItem], eye: math.Vec3) -> Vec<u64> {
+    let order = [i for i in 0..items.len() if pass_of(items[i].material) == .Glass]
+    order.sort_by_key { i => (items[i].model.w_axis.truncate().distance_sq(eye) * -16.0).to_i64() }
+    order
+}

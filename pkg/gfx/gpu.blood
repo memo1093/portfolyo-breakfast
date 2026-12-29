@@ -1,4 +1,4 @@
-/// GPU objects: programs and uploaded meshes.
+/// GPU objects: programs, uploaded meshes, instance buffers and render targets.
 namespace gfx
 
 const FLOAT_BYTES: u32 = 4
@@ -10,6 +10,40 @@ priv struct GpuMesh {
     vertices: u32 = 0
     indices: u32 = 0
     count: u32 = 0
+    bounds: Bounds = Bounds {}
+}
+
+/// A program and its uniforms. A uniform the program doesn't have is 0, and setting it does nothing.
+@derive(Copy)
+priv struct SceneProgram {
+    program: u32
+    view_proj: u32
+    view: u32
+    proj: u32
+    shadow: u32
+    model: u32
+    tint: u32
+    eye: u32
+    time: u32
+    clip_y: u32
+    viewport: u32
+    material: u32
+    gloss: u32
+    cloth: u32
+}
+
+/// Quads drawn as instances, with one set of attributes each.
+@derive(Copy)
+priv struct InstanceBuffer { array: u32, buffer: u32 }
+
+/// A colour texture to draw into, with its own depth buffer.
+@derive(Copy)
+priv struct Target {
+    framebuffer: u32
+    texture: u32
+    depth: u32
+    width: u32
+    height: u32
 }
 
 priv fn bytes(text: str) -> Vec<u8> { std.bytes.of_str(text) }
@@ -58,7 +92,7 @@ priv fn upload_mesh(m: core.MeshData) -> GpuMesh needs { host.Gl } {
     attribute(2, 2, stride, 6)
     attribute(3, 3, stride, 8)
     host.Gl.bind_vertex_array(0)
-    GpuMesh { array, vertices, indices, count: m.indices.len().to_u32() }
+    GpuMesh { array, vertices, indices, count: m.indices.len().to_u32(), bounds: bounds_of(m) }
 }
 
 priv fn delete_mesh(m: GpuMesh) needs { host.Gl } {
@@ -76,4 +110,122 @@ priv fn set_matrix(location: u32, m: math.Mat4) needs { host.Gl } {
         m.w_axis.x, m.w_axis.y, m.w_axis.z, m.w_axis.w,
     ]
     host.Gl.uniform_matrix4fv(location, columns)
+}
+
+priv fn scene_program(vs: str, fs: str) -> SceneProgram needs { host.Gl } {
+    let program = link(vertex(vs), fs)
+    host.Gl.use_program(program)
+    // Samplers of different types may not share a unit, not even one that is never used.
+    host.Gl.uniform1i(uniform(program, "u_shadow_map"), SHADOW_UNIT)
+    host.Gl.uniform1i(uniform(program, "u_reflection"), REFLECTION_UNIT)
+    SceneProgram {
+        program
+        view_proj: uniform(program, "u_view_proj")
+        view: uniform(program, "u_view")
+        proj: uniform(program, "u_proj")
+        shadow: uniform(program, "u_shadow")
+        model: uniform(program, "u_model")
+        tint: uniform(program, "u_tint")
+        eye: uniform(program, "u_eye")
+        time: uniform(program, "u_time")
+        clip_y: uniform(program, "u_clip_y")
+        viewport: uniform(program, "u_viewport")
+        material: uniform(program, "u_material")
+        gloss: uniform(program, "u_gloss")
+        cloth: uniform(program, "u_cloth")
+    }
+}
+
+/// `sizes` are the floats in each attribute, from attribute 0 on.
+priv fn instance_buffer(sizes: [u32]) -> InstanceBuffer needs { host.Gl } {
+    let array = host.Gl.create_vertex_array()
+    let buffer = host.Gl.create_buffer()
+    host.Gl.bind_vertex_array(array)
+    host.Gl.bind_buffer(host.gl.ARRAY_BUFFER, buffer)
+    let stride: u32 = 0
+    for size in sizes { stride += size }
+    let offset: u32 = 0
+    for i in 0..sizes.len() {
+        attribute(i.to_u32(), sizes[i], stride, offset)
+        host.Gl.vertex_attrib_divisor(i.to_u32(), 1)
+        offset += sizes[i]
+    }
+    host.Gl.bind_vertex_array(0)
+    InstanceBuffer { array, buffer }
+}
+
+priv fn fill_instances(b: InstanceBuffer, floats: [f32]) needs { host.Gl } {
+    host.Gl.bind_buffer(host.gl.ARRAY_BUFFER, b.buffer)
+    host.Gl.buffer_data_f32(host.gl.ARRAY_BUFFER, floats, host.gl.DYNAMIC_DRAW)
+}
+
+priv fn draw_instances(b: InstanceBuffer, count: u32) needs { host.Gl } {
+    if count == 0 { return }
+    host.Gl.disable(host.gl.CULL_FACE)
+    host.Gl.bind_vertex_array(b.array)
+    host.Gl.draw_arrays_instanced(host.gl.TRIANGLE_STRIP, 0, 4, count)
+    host.Gl.bind_vertex_array(0)
+    host.Gl.enable(host.gl.CULL_FACE)
+}
+
+priv fn texture_setting(name: u32, value: u32) needs { host.Gl } {
+    host.Gl.tex_parameteri(host.gl.TEXTURE_2D, name, value)
+}
+
+priv fn smooth_texture() -> u32 needs { host.Gl } {
+    let texture = host.Gl.create_texture()
+    host.Gl.bind_texture(host.gl.TEXTURE_2D, texture)
+    texture_setting(host.gl.TEXTURE_MIN_FILTER, host.gl.LINEAR)
+    texture_setting(host.gl.TEXTURE_MAG_FILTER, host.gl.LINEAR)
+    texture_setting(host.gl.TEXTURE_WRAP_S, host.gl.CLAMP_TO_EDGE)
+    texture_setting(host.gl.TEXTURE_WRAP_T, host.gl.CLAMP_TO_EDGE)
+    texture
+}
+
+/// A square depth texture whose samples are comparisons, smoothed by the GPU.
+priv fn depth_map(size: u32) -> u32 needs { host.Gl } {
+    let texture = smooth_texture()
+    host.Gl.tex_image_2d(host.gl.TEXTURE_2D, 0, host.gl.DEPTH_COMPONENT24, size, size, host.gl.DEPTH_COMPONENT, host.gl.UNSIGNED_INT)
+    texture_setting(host.gl.TEXTURE_COMPARE_MODE, host.gl.COMPARE_REF_TO_TEXTURE)
+    texture_setting(host.gl.TEXTURE_COMPARE_FUNC, host.gl.LEQUAL)
+    texture
+}
+
+priv fn depth_framebuffer(texture: u32) -> u32 needs { host.Gl } {
+    let framebuffer = host.Gl.create_framebuffer()
+    host.Gl.bind_framebuffer(host.gl.FRAMEBUFFER, framebuffer)
+    host.Gl.framebuffer_texture_2d(host.gl.FRAMEBUFFER, host.gl.DEPTH_ATTACHMENT, host.gl.TEXTURE_2D, texture, 0)
+    host.Gl.bind_framebuffer(host.gl.FRAMEBUFFER, 0)
+    framebuffer
+}
+
+priv fn new_target(width: u32, height: u32) -> Target needs { host.Gl } {
+    let t = Target { framebuffer: host.Gl.create_framebuffer(), texture: smooth_texture(), depth: host.Gl.create_renderbuffer(), width, height }
+    size_target(t)
+    host.Gl.bind_framebuffer(host.gl.FRAMEBUFFER, t.framebuffer)
+    host.Gl.framebuffer_texture_2d(host.gl.FRAMEBUFFER, host.gl.COLOR_ATTACHMENT0, host.gl.TEXTURE_2D, t.texture, 0)
+    host.Gl.framebuffer_renderbuffer(host.gl.FRAMEBUFFER, host.gl.DEPTH_ATTACHMENT, host.gl.RENDERBUFFER, t.depth)
+    host.Gl.bind_framebuffer(host.gl.FRAMEBUFFER, 0)
+    t
+}
+
+/// Gives the target's objects storage of its size.
+priv fn size_target(t: Target) needs { host.Gl } {
+    host.Gl.bind_texture(host.gl.TEXTURE_2D, t.texture)
+    host.Gl.tex_image_2d(host.gl.TEXTURE_2D, 0, host.gl.RGBA8, t.width, t.height, host.gl.RGBA, host.gl.UNSIGNED_BYTE)
+    host.Gl.bind_renderbuffer(host.gl.RENDERBUFFER, t.depth)
+    host.Gl.renderbuffer_storage(host.gl.RENDERBUFFER, host.gl.DEPTH_COMPONENT24, t.width, t.height)
+}
+
+priv fn resized_target(t: Target, width: u32, height: u32) -> Target needs { host.Gl } {
+    if t.width == width && t.height == height { return t }
+    let next = Target { width, height, ..t }
+    size_target(next)
+    next
+}
+
+priv fn delete_target(t: Target) needs { host.Gl } {
+    host.Gl.delete_framebuffer(t.framebuffer)
+    host.Gl.delete_texture(t.texture)
+    host.Gl.delete_renderbuffer(t.depth)
 }
