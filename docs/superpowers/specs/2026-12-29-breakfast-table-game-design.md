@@ -132,6 +132,7 @@ breakfast.wasm (Blood)                      browser host (JS, thin)
 
 | Package | Job | Depends on |
 |---|---|---|
+| `host` | The only package with imports: `extern service Gl` (`gl_*`) and `extern service Ui` (`ui_*`) | – |
 | `core` | Shared types and small helpers: `Vertex` layout, `MeshData`, `DrawItem`, `Collider`, `Station`, `Input`, `FrameCtx`, pastel palette, easing | `math` |
 | `mesh` | Shape builders returning `MeshData`: box, rounded box, cylinder, sphere, torus, lathe (profile spun around an axis), ribbon along a path, merge/transform/tint | `core` |
 | `props` | Every object's look, built from `mesh`: car, six dishes, each obstacle, tray, table | `mesh` |
@@ -139,7 +140,7 @@ breakfast.wasm (Blood)                      browser host (JS, thin)
 | `car` | Arcade driving, grip/drift, surface effects (butter, boost, ramp), collision against colliders, knockable props, falling and respawn | `core` |
 | `camera` | Chase camera, speed-based FOV, station framing, view/projection matrices, frustum planes | `core` |
 | `fx` | Particle pool and emitters; UV-animation clocks; reflection plane math (mirrored camera, clip plane) | `core` |
-| `gfx` | The renderer: `extern service Gl` bindings, shader sources (GLSL strings), mesh upload, instanced draws, passes (shadow → reflection → opaque → reflective surfaces → transparent/particles) | `core` |
+| `gfx` | The renderer over `host.Gl`: shader sources (GLSL strings), mesh upload, instanced draws, passes (shadow → reflection → opaque → reflective surfaces → transparent/particles) | `core`, `host` |
 | `content` | Portfolio text in TR/EN as Blood data; which text belongs to which station | `core` |
 | `app` | The only package with `@export`s. Owns `Game`, wires the packages per frame, sends UI events to the host | all |
 
@@ -202,6 +203,54 @@ table. The seed is shown in the URL (`?seed=`) so a table can be shared.
 - A "read as list" button exists so the portfolio is usable without playing.
 - The built `.wasm` is committed to the repository for Vercel.
 - The team works in git worktrees and the lead merges their branches into `main`.
+
+## Settled after review (lead's calls unless marked proven)
+
+- **Host imports live in one package, `host`** (added to the table above in spirit: it
+  sits beside `core`, holds `extern service Gl` and `extern service Ui`, and is the only
+  package with `--allow-undefined`). `gfx` and `app` depend on it with `allow_ffi: true`.
+  *Proven:* a two-package workspace with imports declared in `host` and called from an
+  `@export` in `app` builds to wasm and runs in Node, including UTF-8 text (`ç`).
+- **State pattern** (*proven*): each export does `std.hot.try_box_take<Game>` → work →
+  `try_box_put`. If the wasm traps, the host stops the loop and shows the "read as list"
+  view with a reload button; that list is filled once at init, so it survives a trap.
+- **All cross-package types live in `core`**, including `Layout`, `Track`, `SurfaceZone`
+  (butter, boost, ramp), `DynProp`, `MeshId`, `MaterialId`. The lead writes these and the
+  public function signatures of every package as compiling stubs before the team starts;
+  team sessions fill in bodies and may add private helpers, but change a shared type only
+  by asking the lead.
+- **Dynamic props:** `world` places them (initial `DynProp` list), `car` simulates them
+  (same file family as collisions). Props collide with the car, solid obstacles and the
+  table edge, not with each other.
+- **Content mapping:** About = `hero` (name, role, summary); Skills = skill groups and
+  items from `data/profile.ts` with group titles from the dictionary; Experience =
+  company, role, dates, bullets, tech tags; Projects = all six projects, title + one-line
+  description + tech; Education = school, degree, years, certificates; Contact = email,
+  GitHub, LinkedIn. Text is hand-ported into Blood once (no generator script).
+- **Card body format:** a tiny line-based markup sent as one UTF-8 string: `# heading`,
+  `- bullet`, `[label](url)` links, `` `tag` `` chips, blank line = paragraph. The host
+  turns it into DOM nodes with `textContent` only (no `innerHTML`). The Projects card
+  shows all six projects, scrollable; toast slices are decoration.
+- **UI strings** (hints, "discovered", button labels, toasts) live in Blood `content` in
+  both languages and are sent to the host at init and on `game_set_lang`, which also
+  re-sends the open card, the list and the progress.
+- **Performance:** target 60 fps on a mid-range laptop, 30 fps on a recent phone. One
+  mirrored scene pass serves both reflective surfaces (tray and puddle share the table
+  height plane), at half resolution. A quality level (high/low) is chosen at start from
+  screen size and a 2-second frame-time probe; low drops the shadow map to blob shadows,
+  then reflections to a static sheen. No WebGL2 or no wasm → the list view only.
+- **Exports, complete:** `game_init(seed: u64, lang: u32, w: u32, h: u32) -> u64`,
+  `game_resize(h, w: u32, h_px: u32, dpr: f32)`, `game_input(h, steer: f32, throttle: f32,
+  brake: f32, buttons: u32)` (bit 0 reset, bit 1 honk/boost-hop), `game_frame(h, dt: f32)`,
+  `game_set_lang(h, lang: u32)` (0 = TR, 1 = EN), `game_regen(h, seed: u64)`.
+  Start language: `?lang=`, else the browser language (Turkish → TR, otherwise EN).
+  Start seed: `?seed=`, else a fixed default seed so first-time visitors all see a table
+  that is known to look good.
+- **Play rules:** the car roams the whole table freely; the track is a guide and gives
+  slightly better grip. A station is discovered by being inside its radius at any speed.
+  "Reachable in under a minute" is a generator constraint with a test: track length and
+  station spacing are bounded so a lap at cruising speed takes under 45 seconds. Phone in
+  portrait: a "rotate your phone" hint over the list view.
 
 ## Left to the builders
 
