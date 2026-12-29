@@ -3,33 +3,64 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Breakfast Table</title>
-  <link rel="icon" href="data:,">
+  <title>Breakfast Table | Mehmet Akyer</title>
+  <meta name="description" content="Drive a toy car over a breakfast table to read the portfolio of Mehmet Akyer, a Senior Frontend Developer with 6 years of experience.">
+  <meta name="theme-color" content="#aed6f0">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Mehmet Akyer">
+  <meta property="og:title" content="Breakfast Table | Mehmet Akyer">
+  <meta property="og:description" content="Drive a toy car over a breakfast table to read the portfolio of a Senior Frontend Developer.">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:locale:alternate" content="tr_TR">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23fff' stroke='%235b3f39' stroke-width='2' d='M16 3c7 0 13 5 13 12 0 8-5 9-8 12-4 4-12 2-14-3-1-3-4-5-4-9C3 8 9 3 16 3z'/%3E%3Ccircle cx='16' cy='15' r='6' fill='%23f7b733'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <canvas id="view"></canvas>
-  <header id="hud">
-    <span><span id="progress">0 / 6</span> <span data-text="Discovered"></span></span>
-    <span>
-      <button id="lang" type="button">TR | EN</button>
-      <button id="open-list" type="button" data-text="ReadAsList">Read as list</button>
-    </span>
-  </header>
-  <p id="hint" data-text="HintKeys"></p>
-  <p id="toast" role="status" hidden></p>
-  <article id="card" hidden>
-    <h2></h2>
-    <div class="body"></div>
-  </article>
-  <section id="list" hidden>
-    <p id="crashed" hidden>
-      <span data-text="Crashed">The game could not run.</span>
-      <button id="reload" type="button" data-text="Reload">Reload</button>
-    </p>
-    <button id="close-list" type="button" data-text="CloseList">Back to the table</button>
+  <main id="game">
+    <h1 id="name" class="unseen" data-text="SiteName">Breakfast Table</h1>
+    <canvas id="view" role="img" aria-labelledby="name"></canvas>
+    <header id="hud">
+      <p id="score"><span id="eggs" aria-hidden="true"></span><span id="progress">0 / 6</span> <span data-text="Discovered"></span></p>
+      <button id="new-table" class="yolk" type="button" data-text="NewTable" hidden></button>
+      <button id="reset" type="button" data-text="Reset"></button>
+      <button class="lang" type="button"><span class="unseen" data-text="SwitchLanguage"></span><span lang="tr">TR</span> <span lang="en">EN</span></button>
+      <button id="open-list" type="button" data-text="ReadAsList"></button>
+    </header>
+    <p id="toast" role="status"></p>
+    <article id="card" aria-labelledby="card-title" hidden>
+      <header>
+        <h2 id="card-title"></h2>
+        <button id="hide-card" type="button"><span class="unseen" data-text="HideCard"></span><span aria-hidden="true">×</span></button>
+      </header>
+      <div class="body" tabindex="0" role="group" aria-labelledby="card-title"></div>
+    </article>
+    <p id="hint"><span class="keys" data-text="HintKeys"></span><span class="touch" data-text="HintTouch"></span></p>
+    <div id="steer" class="touch" aria-hidden="true"><span></span></div>
+    <div id="pedals" class="touch">
+      <button id="brake" type="button" tabindex="-1" data-text="Brake"></button>
+      <button id="gas" type="button" tabindex="-1" data-text="Gas"></button>
+    </div>
+  </main>
+  <section id="list" aria-labelledby="list-title" hidden>
+    <header>
+      <h1 id="list-title" data-text="SiteName">Breakfast Table</h1>
+      <button class="lang" type="button"><span class="unseen" data-text="SwitchLanguage"></span><span lang="tr">TR</span> <span lang="en">EN</span></button>
+      <button id="close-list" class="yolk" type="button" data-text="CloseList"></button>
+    </header>
+    <p id="rotate" class="note" data-text="RotatePhone" hidden></p>
+    <div id="trouble" class="note" role="alert" hidden>
+      <p id="crashed" data-text="Crashed" hidden>The game could not start.</p>
+      <p id="unsupported" data-text="Unsupported" hidden>This browser can't run the game.</p>
+      <button id="reload" type="button" data-text="Reload" hidden>Reload</button>
+    </div>
     <div id="entries"></div>
   </section>
+  <noscript>
+    <p class="note">This page needs JavaScript. You can reach Mehmet Akyer, Senior Frontend Developer, at
+      <a href="mailto:mehmetakyer006@gmail.com">mehmetakyer006@gmail.com</a>,
+      <a href="https://github.com/memo1093">GitHub</a> and
+      <a href="https://linkedin.com/in/mehmet-akyer">LinkedIn</a>.</p>
+  </noscript>
   <script type="module" src="host.js"></script>
 </body>
 </html>

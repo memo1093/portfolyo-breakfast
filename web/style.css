@@ -1,63 +1,233 @@
+/* Colours follow pkg/core/palette.blood. Toy parts have a solid lower edge instead of a blurred shadow. */
+:root {
+  --cocoa: #533a34;
+  --milk: #fffdfa;
+  --sky: #aed6f0;
+  --yolk: #fcd05f;
+  --yolk-edge: #dca02e;
+  --blush: #f5b5bf;
+  --berry: #a12a4c;
+  --edge: #d9c3bb;
+  --focus: #1f5fae;
+  --gap: max(16px, env(safe-area-inset-left), env(safe-area-inset-right));
+  font: 16px/1.5 ui-rounded, "Segoe UI Variable Text", system-ui, sans-serif;
+  color: var(--cocoa);
+}
+
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
+body { margin: 0; background: var(--sky); -webkit-text-size-adjust: 100%; }
+h1, h2, h3, p, ul { margin: 0; }
+h1, h2, h3 { line-height: 1.2; font-weight: 800; letter-spacing: -0.01em; text-wrap: balance; }
+a { color: var(--berry); font-weight: 600; text-underline-offset: 3px; overflow-wrap: anywhere; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 
-body {
-  margin: 0;
-  overflow: hidden;
-  color: #5b4440;
-  background: #aed6f0;
-  font: 16px/1.5 system-ui, sans-serif;
-}
-
-#view { position: fixed; inset: 0; width: 100%; height: 100%; }
-
-#hud {
-  position: fixed;
-  inset: 0 0 auto;
-  display: flex;
-  justify-content: space-between;
-  padding: 16px;
-  font-weight: 600;
-}
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 button {
-  padding: 6px 14px;
+  min-height: 40px;
+  padding: 6px 16px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 14px;
   color: inherit;
-  background: #fff8ea;
+  background: var(--milk);
+  box-shadow: 0 4px 0 var(--edge);
   font: inherit;
+  font-weight: 700;
   cursor: pointer;
+  touch-action: manipulation;
+}
+button:hover { background: #fff3e2; }
+button:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--edge); }
+.yolk { background: var(--yolk); box-shadow: 0 4px 0 var(--yolk-edge); }
+.yolk:hover { background: #ffdb7d; }
+.yolk:active { box-shadow: 0 1px 0 var(--yolk-edge); }
+
+.lang { display: flex; gap: 2px; align-items: center; padding-inline: 6px; }
+.lang [lang] { padding: 2px 8px; border-radius: 9px; }
+:root[lang="tr"] .lang [lang="tr"], :root[lang="en"] .lang [lang="en"] { color: var(--milk); background: var(--cocoa); }
+
+/* The game */
+
+#game { position: fixed; inset: 0; overflow: hidden; -webkit-user-select: none; user-select: none; }
+#view { display: block; width: 100%; height: 100%; }
+
+#hud {
+  position: absolute;
+  inset: 12px var(--gap) auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  pointer-events: none;
+}
+#hud > * { pointer-events: auto; }
+#score {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-right: auto;
+  padding: 7px 14px;
+  border-radius: 14px;
+  background: var(--milk);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
-#hint { position: fixed; right: 16px; bottom: 16px; margin: 0; }
+/* One fried egg per dish; finding the dish adds the yolk. */
+#eggs { display: flex; gap: 3px; margin-right: 4px; }
+#eggs i { width: 22px; height: 20px; border: 2px solid var(--edge); border-radius: 58% 42% 55% 45% / 50% 60% 40% 50%; }
+#eggs i:nth-child(even) { transform: rotate(140deg); }
+#eggs .found { border-color: var(--yolk-edge); background: radial-gradient(circle, var(--yolk) 0 5px, #fff 5.5px); }
 
 #toast {
-  position: fixed;
-  top: 64px;
+  position: absolute;
+  top: 72px;
   left: 50%;
-  margin: 0;
-  padding: 8px 18px;
-  border-radius: 999px;
-  background: #fce391;
+  padding: 10px 22px;
+  border-radius: 14px;
+  background: var(--yolk);
+  box-shadow: 0 4px 0 var(--yolk-edge);
+  font-size: 18px;
+  font-weight: 800;
+  transform: translateX(-50%);
+}
+#toast:empty { padding: 0; box-shadow: none; }
+
+#hint {
+  position: absolute;
+  bottom: 20px;
+  left: 50%;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--gap));
+  padding: 6px 16px;
+  border-radius: 14px;
+  background: var(--milk);
+  font-weight: 600;
   transform: translateX(-50%);
 }
 
+/* Cards take their dish's colour. */
+[data-section] { --tint: var(--yolk); }
+[data-section="1"] { --tint: var(--blush); }
+[data-section="2"] { --tint: #f5c07a; }
+[data-section="3"] { --tint: #e3bd93; }
+[data-section="4"] { --tint: #b5e3c9; }
+[data-section="5"] { --tint: #ccbfeb; }
+
 #card {
-  position: fixed;
-  left: 16px;
-  bottom: 16px;
-  width: min(420px, calc(100vw - 32px));
-  max-height: 60vh;
-  overflow: auto;
-  padding: 16px 20px;
-  border-radius: 20px;
-  background: #fff8ea;
+  position: absolute;
+  right: var(--gap);
+  bottom: 20px;
+  display: flex;
+  flex-direction: column;
+  width: min(400px, calc(100% - 2 * var(--gap)));
+  max-height: min(560px, calc(100% - 160px));
+  overflow: hidden;
+  border-radius: 22px;
+  background: var(--milk);
+  box-shadow: 0 6px 0 var(--edge);
+  animation: serve 0.3s cubic-bezier(0.2, 1.4, 0.5, 1);
+}
+@keyframes serve { from { opacity: 0; transform: translateY(28px); } }
+#card > header { display: flex; align-items: center; justify-content: space-between; padding: 10px 10px 10px 20px; background: var(--tint); }
+#hide-card { width: 40px; padding: 0; box-shadow: none; font-size: 22px; line-height: 1; }
+#card .body { overflow: auto; overscroll-behavior: contain; padding: 16px 20px 20px; -webkit-user-select: text; user-select: text; }
+#card .body:focus-visible { outline-offset: -4px; border-radius: 0 0 22px 22px; }
+
+h2 { font-size: 22px; }
+.body > * + * { margin-top: 10px; }
+.body h3 { font-size: 18px; }
+.body > * + h3 { margin-top: 26px; }
+.body ul { padding-left: 20px; }
+.body li + li { margin-top: 6px; }
+.body li::marker { color: var(--berry); }
+.tag {
+  display: inline-block;
+  margin: 2px 0;
+  padding: 1px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--tint) 38%, var(--milk));
+  font-size: 14px;
+  font-weight: 600;
 }
 
-h2 { margin: 0 0 8px; font-size: 20px; }
-.body { white-space: pre-line; }
+/* Touch controls */
 
-#list { position: fixed; inset: 0; overflow: auto; padding: 24px; background: #fff8ea; }
-#entries { max-width: 640px; margin: 24px auto; }
-#entries article { margin-bottom: 32px; }
+.touch, .touching .keys { display: none; }
+.touching .touch { display: block; }
+.touching #hint { bottom: 20px; }
+#steer, #pedals { position: absolute; bottom: max(20px, env(safe-area-inset-bottom)); }
+#steer, #pedals button { touch-action: none; -webkit-touch-callout: none; }
+#steer {
+  left: var(--gap);
+  width: 176px;
+  height: 84px;
+  border-radius: 42px;
+  background: rgb(255 253 250 / 0.6);
+  box-shadow: inset 0 0 0 3px var(--milk);
+}
+#steer span {
+  position: absolute;
+  top: 8px;
+  left: 54px;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: radial-gradient(circle, var(--yolk) 0 17px, var(--milk) 18px);
+  box-shadow: 0 4px 0 var(--edge);
+  transform: translateX(calc(var(--turn, 0) * 46px));
+  pointer-events: none;
+}
+.touching #pedals { right: var(--gap); display: flex; gap: 12px; align-items: end; }
+#pedals button { width: 76px; height: 72px; padding: 0; border-radius: 20px; }
+#pedals #gas { height: 92px; background: #b5e3c9; box-shadow: 0 4px 0 #7fbd9b; }
+#pedals #brake { background: var(--blush); box-shadow: 0 4px 0 #d98896; }
+
+/* Phones held sideways: the card sits above the pedals and leaves the car in view. */
+@media (max-height: 500px) {
+  .touching #card { bottom: 128px; width: min(320px, 38%); max-height: calc(100% - 128px - 64px); border-radius: 16px; }
+  .touching #card > header { padding: 2px 4px 2px 14px; }
+  .touching #card .body { padding: 10px 14px 14px; font-size: 15px; }
+  .touching #card h2 { font-size: 18px; }
+  .touching #hide-card { background: none; }
+  .touching #hud { top: 8px; gap: 8px; }
+  .touching #toast { top: 60px; left: var(--gap); transform: none; }
+  .touching #eggs { display: none; }
+}
+@media (max-width: 720px) { #eggs { display: none; } }
+
+/* The list, on a gingham cloth */
+
+#list {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  padding: 20px var(--gap) 48px;
+  background:
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.45) 0 28px, transparent 28px 56px),
+    repeating-linear-gradient(rgb(255 255 255 / 0.45) 0 28px, transparent 28px 56px),
+    var(--sky);
+}
+#list > * { max-width: 680px; margin-inline: auto; }
+#list > header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  padding: 14px 16px 14px 24px;
+  border-radius: 22px;
+  background: var(--milk);
+}
+#list .lang { background: #f7ebe4; }
+#list h1 { margin-right: auto; font-size: clamp(24px, 6vw, 34px); }
+.note { margin-top: 16px; padding: 14px 24px; border-radius: 22px; background: var(--yolk); font-weight: 700; }
+.note button { margin-top: 10px; }
+noscript .note { position: fixed; inset: 16px 16px auto; }
+#entries article { margin-top: 20px; overflow: hidden; border-radius: 22px; background: var(--milk); }
+#entries h2 { padding: 12px 24px; background: var(--tint); }
+#entries .body { padding: 18px 24px 24px; }
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}

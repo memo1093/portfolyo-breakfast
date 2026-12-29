@@ -1,4 +1,5 @@
 // The page around breakfast.wasm: forwards WebGL calls, input and text. No game logic here.
+import { make, render } from './markup.js';
 
 const $ = (id) => document.getElementById(id);
 const query = new URLSearchParams(location.search);
@@ -7,12 +8,17 @@ const canvas = $('view');
 
 const LANG_TR = 0;
 const LANG_EN = 1;
+const LANG_CODES = ['tr', 'en'];
+const DEFAULT_SEED = 1n;
 const MAX_FRAME = 0.1;
 const MAX_DPR = 2;
+const TOAST_TIME = 2500;
+const HINT_TIME = 5000;
 
 // Same order as UI_KEYS in pkg/content/cards.blood.
 const UI_KEYS = ['Discovered', 'ReadAsList', 'CloseList', 'Reset', 'NewTable', 'HintKeys', 'HintTouch',
-  'RotatePhone', 'Crashed', 'Reload', 'ToastFound', 'ToastAll'];
+  'RotatePhone', 'Crashed', 'Reload', 'ToastFound', 'ToastAll', 'SiteName', 'SwitchLanguage', 'HideCard',
+  'Gas', 'Brake', 'Unsupported'];
 
 let gl = null;
 let wasm = null;
@@ -153,49 +159,45 @@ const glImports = {
 
 // --- Text on the page.
 
-let toastTimer = 0;
-
-function fill(article, title, body) {
-  article.querySelector('h2').textContent = title;
-  article.querySelector('.body').textContent = body;
+function setText(key, value) {
+  for (const element of document.querySelectorAll(`[data-text="${UI_KEYS[key]}"]`)) element.textContent = value;
+  if (UI_KEYS[key] === 'SiteName') document.title = `${value} | Mehmet Akyer`;
 }
+
+function addEntry(title, body) {
+  const article = make('article', {}, make('h2', { textContent: title }), make('div', { className: 'body' }, ...render(body)));
+  article.dataset.section = $('entries').children.length;
+  $('entries').append(article);
+}
+
+let toastTimer = 0;
 
 const uiImports = {
   ui_show_card(section, titlePtr, titleLen, bodyPtr, bodyLen) {
-    const card = $('card');
-    card.dataset.section = section;
-    fill(card, text(titlePtr, titleLen), text(bodyPtr, bodyLen));
-    card.hidden = false;
+    const body = $('card').querySelector('.body');
+    $('card').dataset.section = section;
+    $('card-title').textContent = text(titlePtr, titleLen);
+    body.replaceChildren(...render(text(bodyPtr, bodyLen)));
+    $('card').hidden = false;
+    body.scrollTop = 0;
   },
   ui_hide_card() {
     $('card').hidden = true;
   },
   ui_set_progress(found, total) {
     $('progress').textContent = `${found} / ${total}`;
+    $('eggs').replaceChildren(...Array.from({ length: total }, (_, i) => make('i', { className: i < found ? 'found' : '' })));
+    $('new-table').hidden = found < total;
   },
   ui_toast(ptr, len) {
     $('toast').textContent = text(ptr, len);
-    $('toast').hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2500);
+    toastTimer = setTimeout(() => { $('toast').textContent = ''; }, TOAST_TIME);
   },
-  ui_list_clear() {
-    $('entries').replaceChildren();
-  },
-  ui_list_add(titlePtr, titleLen, bodyPtr, bodyLen) {
-    const article = $('card').cloneNode(true);
-    article.removeAttribute('id');
-    article.hidden = false;
-    fill(article, text(titlePtr, titleLen), text(bodyPtr, bodyLen));
-    $('entries').append(article);
-  },
-  ui_set_text(key, ptr, len) {
-    const value = text(ptr, len);
-    for (const element of document.querySelectorAll(`[data-text="${UI_KEYS[key]}"]`)) element.textContent = value;
-  },
-  ui_log(ptr, len) {
-    console.log(text(ptr, len));
-  },
+  ui_list_clear: () => $('entries').replaceChildren(),
+  ui_list_add: (titlePtr, titleLen, bodyPtr, bodyLen) => addEntry(text(titlePtr, titleLen), text(bodyPtr, bodyLen)),
+  ui_set_text: (key, ptr, len) => setText(key, text(ptr, len)),
+  ui_log: (ptr, len) => console.log(text(ptr, len)),
 };
 
 // --- Input.
@@ -204,39 +206,109 @@ const BUTTONS = { KeyR: 1, Space: 2 };
 const AXES = {
   left: ['KeyA', 'ArrowLeft'],
   right: ['KeyD', 'ArrowRight'],
-  gas: ['KeyW', 'ArrowUp'],
-  brake: ['KeyS', 'ArrowDown'],
+  gas: ['KeyW', 'ArrowUp', 'gas'],
+  brake: ['KeyS', 'ArrowDown', 'brake'],
 };
 const driveKeys = new Set([...Object.keys(BUTTONS), ...Object.values(AXES).flat()]);
-const held = new Set();
+const held = new Set(); // Key codes, and the ids of touched pedals.
+let stick = 0;
 let pressed = 0;
+let hintTimer = 0;
+
+function driving() {
+  hintTimer ||= setTimeout(() => { $('hint').hidden = true; }, HINT_TIME);
+}
+
+function letGo() {
+  held.clear();
+  steerTo(0);
+}
+
+function steerTo(value) {
+  stick = value;
+  $('steer').style.setProperty('--turn', value);
+}
 
 addEventListener('keydown', (event) => {
+  if (event.code === 'Escape' && listOpen) showList(false);
   if (!running || !$('list').hidden || event.ctrlKey || event.metaKey || event.altKey) return;
-  if (!driveKeys.has(event.code) || event.target.closest('button, a')) return;
+  // Space presses the button that has focus.
+  if (!driveKeys.has(event.code) || (event.code === 'Space' && event.target.closest?.('button, a'))) return;
   event.preventDefault();
   if (!event.repeat) pressed |= BUTTONS[event.code] ?? 0;
   held.add(event.code);
+  driving();
 });
 addEventListener('keyup', (event) => held.delete(event.code));
-addEventListener('blur', () => held.clear());
+addEventListener('blur', letGo);
+
+/** Calls `move` while a finger or button is down on the element, and `end` when it leaves. */
+function onHold(id, move, end) {
+  const element = $(id);
+  element.addEventListener('pointerdown', (event) => {
+    element.setPointerCapture(event.pointerId);
+    move(event);
+    driving();
+  });
+  element.addEventListener('pointermove', (event) => { if (element.hasPointerCapture(event.pointerId)) move(event); });
+  element.addEventListener('lostpointercapture', end);
+  element.addEventListener('contextmenu', (event) => event.preventDefault());
+}
+
+for (const id of ['gas', 'brake']) onHold(id, () => held.add(id), () => held.delete(id));
+onHold('steer', (event) => {
+  const { left, width } = $('steer').getBoundingClientRect();
+  steerTo(Math.min(Math.max(((event.clientX - left) / width) * 2.5 - 1.25, -1), 1));
+}, () => steerTo(0));
 
 function sendInput() {
   const down = (axis) => (AXES[axis].some((code) => held.has(code)) ? 1 : 0);
-  wasm.game_input(game, down('right') - down('left'), down('gas'), down('brake'), pressed);
+  wasm.game_input(game, stick || down('right') - down('left'), down('gas'), down('brake'), pressed);
   pressed = 0;
 }
 
-// --- Running.
+// --- The list: opened by its button, by holding a phone upright, or for good when the game can't run.
 
-function fail(error) {
+const upright = matchMedia('(orientation: portrait) and (pointer: coarse) and (max-width: 599px)');
+let listOpen = false;
+let failed = false;
+
+function layOut() {
+  $('list').hidden = !(listOpen || failed || upright.matches);
+  $('game').inert = !$('list').hidden;
+  $('rotate').hidden = failed || !upright.matches;
+  $('close-list').hidden = failed || upright.matches;
+  letGo();
+}
+
+function showList(open) {
+  listOpen = open;
+  layOut();
+  $(open ? 'close-list' : 'open-list').focus();
+}
+
+/** Fills the list and the interface from the copy of the texts, for when the game can't send them. */
+async function useCopy() {
+  const wanted = lang;
+  const { ui, cards } = (await (await fetch('fallback.json')).json())[LANG_CODES[wanted]];
+  if (wanted !== lang) return;
+  ui.forEach((value, key) => setText(key, value));
+  $('entries').replaceChildren();
+  for (const { title, body } of cards) addEntry(title, body);
+}
+
+function fail(error, reason = 'crashed') {
   console.error(error);
   running = false;
-  $('card').hidden = true;
-  $('crashed').hidden = false;
-  $('close-list').hidden = true;
-  $('list').hidden = false;
+  failed = true;
+  $('trouble').hidden = false;
+  $(reason).hidden = false;
+  $('reload').hidden = reason === 'unsupported';
+  layOut();
+  if ($('entries').children.length === 0) useCopy().catch(console.error);
 }
+
+// --- Running.
 
 /** Calls into the game; a trap ends it and leaves the list, which was filled at the start. */
 function call(work) {
@@ -248,11 +320,14 @@ function call(work) {
   }
 }
 
+let resized = false;
+
 function fitCanvas() {
   const dpr = Math.min(devicePixelRatio || 1, MAX_DPR);
   canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr));
   canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr));
-  return dpr;
+  wasm.game_resize(game, canvas.width, canvas.height, dpr);
+  resized = false;
 }
 
 let last = 0;
@@ -263,6 +338,8 @@ function tick(now) {
   last = now;
   if ($('list').hidden) {
     call(() => {
+      // Resizing clears the canvas, so it waits for a frame that draws it again.
+      if (resized) fitCanvas();
       sendInput();
       wasm.game_frame(game, dt);
     });
@@ -276,20 +353,29 @@ function tick(now) {
 
 function startSeed() {
   try {
-    return BigInt.asUintN(64, BigInt(query.get('seed') ?? 1));
+    return BigInt.asUintN(64, BigInt(query.get('seed') || DEFAULT_SEED));
   } catch {
-    return 1n;
+    return DEFAULT_SEED;
   }
 }
 
-function startLang() {
-  const wanted = query.get('lang') ?? navigator.language;
-  return wanted.toLowerCase().startsWith('tr') ? LANG_TR : LANG_EN;
+/** Keeps a choice in the address, so that a reload or a shared link has it too. */
+function remember(name, value) {
+  query.set(name, value);
+  history.replaceState(null, '', `?${query}`);
+}
+
+function setLang(value) {
+  lang = value;
+  document.documentElement.lang = LANG_CODES[lang];
 }
 
 async function start() {
-  gl = canvas.getContext('webgl2', { antialias: true });
-  if (gl === null) throw new Error('This browser has no WebGL2.');
+  gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+  if (gl === null || typeof WebAssembly === 'undefined') {
+    fail(new Error('This browser lacks WebGL2 or WebAssembly.'), 'unsupported');
+    return;
+  }
   canvas.addEventListener('webglcontextlost', () => { if (running) fail(new Error('The WebGL context was lost.')); });
 
   const env = { ...glImports, ...uiImports };
@@ -297,32 +383,44 @@ async function start() {
   wasm = instance.exports;
   wasm.__wasm_call_ctors?.();
 
-  lang = startLang();
-  document.documentElement.lang = lang === LANG_TR ? 'tr' : 'en';
-  const dpr = fitCanvas();
-  game = wasm.game_init(startSeed(), lang, canvas.width, canvas.height);
-  wasm.game_resize(game, canvas.width, canvas.height, dpr);
+  const dpr = Math.min(devicePixelRatio || 1, MAX_DPR);
+  game = wasm.game_init(startSeed(), lang, Math.max(1, Math.round(canvas.clientWidth * dpr)), Math.max(1, Math.round(canvas.clientHeight * dpr)));
+  fitCanvas();
   running = true;
-
-  new ResizeObserver(() => {
-    const dpr = fitCanvas();
-    call(() => wasm.game_resize(game, canvas.width, canvas.height, dpr));
-  }).observe(canvas);
-  $('lang').addEventListener('click', () => {
-    lang = lang === LANG_TR ? LANG_EN : LANG_TR;
-    document.documentElement.lang = lang === LANG_TR ? 'tr' : 'en';
-    call(() => wasm.game_set_lang(game, lang));
-    $('lang').blur();
-  });
+  new ResizeObserver(() => { resized = true; }).observe(canvas);
   last = performance.now();
   requestAnimationFrame(tick);
 }
 
-$('open-list').addEventListener('click', () => {
-  held.clear();
-  $('list').hidden = false;
+const onClick = (element, work) => element.addEventListener('click', (event) => {
+  work();
+  // After a mouse click, Space should drive rather than press the button again.
+  if (event.detail > 0 && $('list').hidden) document.activeElement?.blur();
 });
-$('close-list').addEventListener('click', () => { $('list').hidden = true; });
-$('reload').addEventListener('click', () => location.reload());
+onClick($('open-list'), () => showList(true));
+onClick($('close-list'), () => showList(false));
+onClick($('hide-card'), () => { $('card').hidden = true; });
+onClick($('reload'), () => location.reload());
+onClick($('reset'), () => { pressed |= BUTTONS.KeyR; });
+onClick($('new-table'), () => {
+  const [seed] = crypto.getRandomValues(new Uint32Array(1));
+  remember('seed', seed);
+  call(() => wasm.game_regen(game, BigInt(seed)));
+});
+for (const button of document.querySelectorAll('.lang')) {
+  onClick(button, () => {
+    setLang(lang === LANG_TR ? LANG_EN : LANG_TR);
+    remember('lang', LANG_CODES[lang]);
+    call(() => wasm.game_set_lang(game, lang));
+    if (failed) useCopy().catch(console.error);
+  });
+}
 
+const showTouch = () => document.body.classList.add('touching');
+if (matchMedia('(pointer: coarse)').matches) showTouch();
+addEventListener('pointerdown', (event) => { if (event.pointerType === 'touch') showTouch(); });
+
+setLang((query.get('lang') || navigator.language).toLowerCase().startsWith('tr') ? LANG_TR : LANG_EN);
+upright.addEventListener('change', layOut);
+layOut();
 start().catch(fail);
