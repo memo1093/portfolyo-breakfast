@@ -1,14 +1,54 @@
-/// The particle pool. Grey-box: `SkidPuff` works, requests for other kinds are ignored.
+/// The particle pool. A particle's kind decides how it looks and moves; see `look_of`.
 namespace fx
 
-const PUFF_LIFE: f32 = 0.7
+/// Crumbs and sugar land on the table instead of falling through it.
+const REST_HEIGHT: f32 = 0.08
+const BOUNCE: f32 = 0.35
 
+/// How one kind of particle behaves over its life.
+@derive(Copy)
+priv struct Look {
+    life_min: f32
+    life_max: f32
+
+    /// Size at birth and at death, before each particle's own scale of 0.7 to 1.3.
+    size_from: f32
+    size_to: f32
+
+    /// The highest opacity. It is reached after `fade_in` and held until `fade_out`, both shares of the life.
+    alpha: f32
+    fade_in: f32
+    fade_out: f32
+
+    /// Downward pull; steam's is negative. `drag` is the share of speed lost per second and must be above 0.
+    gravity: f32
+    drag: f32
+
+    /// Random speed added sideways, and upwards between the two `rise` values.
+    spread: f32
+    rise_min: f32
+    rise_max: f32
+
+    /// How far from the requested point a particle may start.
+    scatter: f32
+    lands: bool
+
+    /// Each particle takes one of these.
+    colors: [math.Vec3; 4]
+}
+
+@derive(Copy)
 priv struct Particle {
+    kind: core.ParticleKind
     pos: math.Vec3
     vel: math.Vec3
     age: f32
+    life: f32
+    scale: f32
+    color: math.Vec3
 }
 
+/// Never holds more than `capacity`. `live` is in order of birth, so the oldest go first.
 pub struct Particles {
     priv live: Vec<Particle>
     priv capacity: u64
@@ -19,36 +59,123 @@ pub fn Particles.new(capacity: u32) -> Particles {
     Particles { live: [], capacity: capacity.to_u64(), rng: std.rand.seeded(7) }
 }
 
-/// Ages the pool by `dt`, then adds what `emits` asks for while there is room.
+/// Moves the pool on by `dt`, then adds what `emits` asks for. When that is more than fits, the
+/// oldest particles make room.
 pub fn Particles.step(mut p: Particles, emits: [core.EmitRequest], dt: f32) {
-    for q in mut p.live {
-        q.age += dt
-        q.pos = q.pos.add(q.vel.scale(dt))
-    }
-    p.live.retain { q => q.age < PUFF_LIFE }
+    for q in mut p.live { advance(mut q, dt) }
+    p.live.retain { q => q.age < q.life }
+
+    let wanted: u64 = 0
+    for e in emits { wanted += e.count.to_u64() }
+    let incoming = std.num.min(wanted, p.capacity)
+    drop_oldest(mut p.live, p.capacity - incoming)
+    let skip = wanted - incoming
     for e in emits {
-        if e.kind == .SkidPuff {
-            for _ in 0..e.count {
-                if p.live.len() >= p.capacity { return }
-                let jitter = math.Vec3.new(p.rng.range_f32(-0.6, 0.6), p.rng.range_f32(0.0, 0.4), p.rng.range_f32(-0.6, 0.6))
-                p.live.push(Particle { pos: e.pos.add(jitter), vel: e.vel.add(jitter), age: 0.0 })
-            }
-        }
+        let skipped = std.num.min(skip, e.count.to_u64())
+        skip -= skipped
+        for _ in skipped..e.count.to_u64() { p.live.push(born(e, mut p.rng)) }
     }
 }
 
 /// Appends `core.PARTICLE_FLOATS` floats per live particle to `out`.
 pub fn Particles.write(p: Particles, mut out: Vec<f32>) {
     for q in p.live {
-        let t = q.age / PUFF_LIFE
+        let look = look_of(q.kind)
+        let t = q.age / q.life
         out.push(q.pos.x)
         out.push(q.pos.y)
         out.push(q.pos.z)
-        out.push(0.5 + t)
-        out.push(core.CREAM.x)
-        out.push(core.CREAM.y)
-        out.push(core.CREAM.z)
-        out.push(0.7 * (1.0 - t))
-        out.push(core.ParticleKind.SkidPuff.index().to_f32())
+        out.push(std.f32.lerp(look.size_from, look.size_to, core.ease_out(t)) * q.scale)
+        out.push(q.color.x)
+        out.push(q.color.y)
+        out.push(q.color.z)
+        out.push(look.alpha * std.f32.min(t / look.fade_in, 1.0) * (1.0 - std.f32.smoothstep(look.fade_out, 1.0, t)))
+        out.push(q.kind.index().to_f32())
+    }
+}
+
+priv fn drop_oldest(mut live: Vec<Particle>, keep: u64) {
+    let len = live.len()
+    if len <= keep { return }
+    let gone = len - keep
+    for i in 0..keep {
+        let q = live[i + gone]
+        live[i] = q
+    }
+    live.truncate(keep)
+}
+
+priv fn born(e: core.EmitRequest, mut rng: std.rand.Rng) -> Particle {
+    let look = look_of(e.kind)
+    let turn = core.forward(rng.range_f32(0.0, std.f32.TAU))
+    // The square root spreads the starts evenly over the disc.
+    let start = turn.scale(look.scatter * std.f32.sqrt(rng.unit_f32()))
+    let push = core.forward(rng.range_f32(0.0, std.f32.TAU)).scale(look.spread * rng.unit_f32())
+    let rise = math.Vec3.new(0.0, rng.range_f32(look.rise_min, look.rise_max), 0.0)
+    Particle {
+        kind: e.kind
+        pos: e.pos.add(start)
+        vel: e.vel.add(push).add(rise)
+        age: 0.0
+        life: rng.range_f32(look.life_min, look.life_max)
+        scale: rng.range_f32(0.7, 1.3)
+        color: look.colors[rng.below(look.colors.len())]
+    }
+}
+
+/// Follows gravity and drag exactly, so the path doesn't depend on the frame rate.
+priv fn advance(mut q: Particle, dt: f32) {
+    let look = look_of(q.kind)
+    q.age += dt
+    let kept = std.f32.exp(-look.drag * dt)
+    let terminal = math.Vec3.new(0.0, -look.gravity / look.drag, 0.0)
+    let extra = q.vel.sub(terminal)
+    let was_above = q.pos.y >= 0.0
+    q.pos = q.pos.add(terminal.scale(dt)).add(extra.scale((1.0 - kept) / look.drag))
+    q.vel = terminal.add(extra.scale(kept))
+    if look.lands && was_above && q.pos.y < REST_HEIGHT {
+        q.pos.y = REST_HEIGHT
+        q.vel = math.Vec3.new(q.vel.x * 0.6, q.vel.y.abs() * BOUNCE, q.vel.z * 0.6)
+    }
+}
+
+priv fn look_of(kind: core.ParticleKind) -> Look {
+    match kind {
+        .Crumb => Look {
+            life_min: 1.5, life_max: 2.4, size_from: 0.34, size_to: 0.26
+            alpha: 1.0, fade_in: 0.01, fade_out: 0.8
+            gravity: 15.0, drag: 0.7, spread: 3.6, rise_min: 0.5, rise_max: 4.0, scatter: 0.5, lands: true
+            colors: [core.TOAST, core.HONEY, core.CORAL, core.MINT]
+        }
+        .SugarDust => Look {
+            life_min: 0.5, life_max: 1.0, size_from: 0.25, size_to: 0.7
+            alpha: 0.85, fade_in: 0.05, fade_out: 0.3
+            gravity: 5.0, drag: 3.0, spread: 2.2, rise_min: 0.4, rise_max: 2.0, scatter: 0.3, lands: true
+            colors: [core.WHITE, core.WHITE, core.CREAM, core.SKY]
+        }
+        .SkidPuff => Look {
+            life_min: 0.5, life_max: 0.9, size_from: 0.4, size_to: 1.5
+            alpha: 0.55, fade_in: 0.08, fade_out: 0.25
+            gravity: -1.5, drag: 5.0, spread: 0.8, rise_min: 0.2, rise_max: 0.9, scatter: 0.25, lands: false
+            colors: [core.CREAM, core.WHITE, core.CREAM, core.PEACH]
+        }
+        .Steam => Look {
+            life_min: 2.0, life_max: 3.0, size_from: 0.7, size_to: 2.4
+            alpha: 0.42, fade_in: 0.25, fade_out: 0.4
+            gravity: -1.3, drag: 1.0, spread: 0.25, rise_min: 0.3, rise_max: 0.8, scatter: 0.4, lands: false
+            colors: [core.WHITE, core.WHITE, core.CREAM, core.WHITE]
+        }
+        .Sparkle => Look {
+            life_min: 0.5, life_max: 1.0, size_from: 1.1, size_to: 0.3
+            alpha: 1.0, fade_in: 0.15, fade_out: 0.5
+            gravity: 1.0, drag: 2.0, spread: 1.6, rise_min: 0.0, rise_max: 1.2, scatter: 0.6, lands: false
+            colors: [core.WHITE, core.BUTTER, core.BUTTER, core.PEACH]
+        }
+        .Poof => Look {
+            life_min: 0.6, life_max: 1.1, size_from: 0.8, size_to: 2.6
+            alpha: 0.85, fade_in: 0.04, fade_out: 0.35
+            gravity: -1.0, drag: 4.0, spread: 5.0, rise_min: 0.3, rise_max: 2.5, scatter: 0.6, lands: false
+            colors: [core.WHITE, core.CREAM, core.BLUSH, core.LILAC]
+        }
     }
 }
