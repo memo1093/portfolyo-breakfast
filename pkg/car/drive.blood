@@ -15,8 +15,8 @@ const REVERSE_SPEED: f32 = 6.0
 const ACCELERATION: f32 = 14.0
 const REVERSE_ACCELERATION: f32 = 12.0
 const BRAKING: f32 = 28.0
-/// Braking with the gas held is for sliding, not for stopping.
-const SLIDE_BRAKING: f32 = 7.0
+/// Braking with the gas held is for sliding, not for stopping: it does nothing below `SLIDE_SPEED`.
+const SLIDE_BRAKING: f32 = 3.0
 const COASTING: f32 = 6.5
 
 const BOOST_SPEED: f32 = 23.0
@@ -28,22 +28,22 @@ const BOOST_DECAY: f32 = 6.0
 const STEER_IN: f32 = 9.0
 const STEER_OUT: f32 = 14.0
 const TURN_RADIUS: f32 = 3.0
-const TURN_RATE_SLOW: f32 = 2.9
-const TURN_RATE_FAST: f32 = 2.1
+const TURN_RATE_SLOW: f32 = 2.6
+const TURN_RATE_FAST: f32 = 2.3
 /// The share of steering that still works in the air.
 const AIR_STEER: f32 = 0.35
 
 /// The most sideways speed the tyres take away per second.
-const GRIP_CLOTH: f32 = 27.0
-const GRIP_TRACK: f32 = 33.0
+const GRIP_CLOTH: f32 = 22.0
+const GRIP_TRACK: f32 = 26.0
 const GRIP_BUTTER: f32 = 6.0
 /// Braking while turning lets the tail out.
 const SLIDE_GRIP: f32 = 0.42
 const SLIDE_SPEED: f32 = 6.0
 /// How firmly a sliding car turns back towards where it is going, which stops it spinning.
-const ALIGN: f32 = 2.2
+const ALIGN: f32 = 2.0
 /// The share of the speed lost to sliding sideways that comes back forwards.
-const SLIDE_KEEP: f32 = 0.6
+const SLIDE_KEEP: f32 = 0.75
 /// Sideways speed that counts as a full drift.
 const DRIFT_FULL: f32 = 6.0
 
@@ -58,7 +58,7 @@ const FALL_PUSH: f32 = 4.0
 
 const BOUNCE: f32 = 0.35
 /// How fast a car pushing at a solid turns along it, so holding the gas never gets it stuck.
-const DEFLECT: f32 = 2.6
+const DEFLECT: f32 = 3.4
 const CRASH_SPEED: f32 = 3.0
 
 /// Radians of lean per unit of acceleration, and how fast the body follows.
@@ -191,12 +191,10 @@ priv fn grip(v: math.Vec2, most: f32) -> math.Vec2 {
 /// The forward speed after `dt` of engine, brakes and drag.
 priv fn drive_speed(speed: f32, inp: core.Input, surface: core.SurfaceKind, dt: f32) -> f32 {
     if surface == .Boost && speed > 0.5 { return toward(speed, BOOST_SPEED, BOOST_ACCELERATION * dt) }
-    if inp.brake > 0.0 {
-        if speed > 0.0 {
-            let force = if inp.throttle > 0.0 { SLIDE_BRAKING } else { BRAKING }
-            return toward(speed, 0.0, force * inp.brake * dt)
-        }
-        if inp.throttle > 0.0 { return toward(speed, 0.0, COASTING * dt) }
+    if inp.brake > 0.0 && inp.throttle > 0.0 {
+        if speed > SLIDE_SPEED { return toward(speed, SLIDE_SPEED, SLIDE_BRAKING * inp.brake * dt) }
+    } else if inp.brake > 0.0 {
+        if speed > 0.0 { return toward(speed, 0.0, BRAKING * inp.brake * dt) }
         return toward(speed, -REVERSE_SPEED * inp.brake, REVERSE_ACCELERATION * dt)
     }
     let goal = TOP_SPEED * inp.throttle
@@ -256,6 +254,7 @@ priv fn hit_solids(mut c: core.CarState, inp: core.Input, l: core.Layout, old: m
         c.pos = core.lift(old, c.pos.y)
         c.vel = math.Vec3.new(0.0, c.vel.y, 0.0)
         c.speed = 0.0
+        deflect(mut c, inp, core.ground(core.forward(c.yaw)).neg(), dt)
     } else {
         c.pos = core.lift(clear, c.pos.y)
         let normal = clear.sub(at).normalize_or_zero()
@@ -276,13 +275,23 @@ priv fn hit_solids(mut c: core.CarState, inp: core.Input, l: core.Layout, old: m
 }
 
 /// Turns a car that drives at a solid along it: the way the driver steers, else the shorter way.
+/// A car pushing without getting anywhere keeps turning the way it began, which `c.steer`
+/// remembers, or it would dither for ever in a corner.
 priv fn deflect(mut c: core.CarState, inp: core.Input, normal: math.Vec2, dt: f32) {
-    if inp.throttle <= 0.0 || inp.brake > 0.0 { return }
+    if inp.throttle <= 0.0 { return }
     let local = core.to_local(normal, math.Vec2.ZERO, c.yaw)
     if local.y > -0.1 { return }
-    let side = if inp.steer.abs() > 0.2 { -inp.steer } else { local.x }
-    let turn = if side >= 0.0 { DEFLECT } else { -DEFLECT }
-    c.yaw += turn * std.f32.min(-local.y + 0.3, 1.0) * dt
+    let slow = core.ground(c.vel).length() < 2.0
+    let left = if inp.steer.abs() > 0.2 {
+        inp.steer < 0.0
+    } else if slow && c.steer.abs() > 0.05 {
+        c.steer < 0.0
+    } else {
+        local.x >= 0.0
+    }
+    let side: f32 = if left { 1.0 } else { -1.0 }
+    if slow { c.steer = -side * std.f32.max(c.steer.abs(), 0.35) }
+    c.yaw += side * DEFLECT * std.f32.min(-local.y + 0.3, 1.0) * dt
 }
 
 priv fn start_fall(mut c: core.CarState, l: core.Layout) {

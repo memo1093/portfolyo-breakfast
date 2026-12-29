@@ -529,3 +529,26 @@ test "the number of puffs does not hang on the frame rate" {
     let fast = asked(second(l, 15.0, controls(1.0, 1.0, 1.0), 144), .SkidPuff)
     assert fast < slow * 2 && slow < fast * 2
 }
+
+test "gas and brake together still move a slow car" {
+    let l = plain()
+    let c = new_car(l)
+    drive(mut c, l, controls(0.0, 1.0, 1.0), 90)
+    assert c.speed > 3.0 && c.speed <= SLIDE_SPEED + 0.5
+}
+
+test "holding the gas gets out of a pocket between solids" {
+    for spread in [1.9f32, 2.6, 3.4] {
+        let l = plain()
+        l.colliders.push(round(-spread, 6.0, 1.5, 2.6))
+        l.colliders.push(round(spread, 6.0, 1.5, 2.6))
+        l.colliders.push(block(0.0, 8.0, math.Vec2.new(8.0, 0.5), 0.0))
+        let c = new_car(l)
+        let away: f32 = 0.0
+        for _ in 0..360u32 {
+            tick(mut c, l, controls(0.0, 1.0, 0.0))
+            away = std.f32.max(away, core.ground(c.pos).distance(math.Vec2.new(0.0, 6.0)))
+        }
+        assert away > 9.0
+    }
+}
