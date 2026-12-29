@@ -23,7 +23,6 @@ graphics programming, written in the Blood language.
 
 ## Non-goals (this version)
 
-- Sound and music. (Blood has an `audio` package; a later addition.)
 - Multiplayer, leaderboards, saving progress between visits.
 - A rigid-body physics engine. The car and props use simple arcade physics.
 - Replacing the existing portfolio site. This is a separate site in a separate repository.
@@ -153,7 +152,7 @@ breakfast.wasm (Blood)                      browser host (JS, thin)
 - Imports into Blood, `ui_*`: `ui_show_card(station, title, body)`, `ui_hide_card`,
   `ui_set_progress(found, total)`, `ui_toast(text)`, `ui_list_add(title, body)`. Text is
   passed as UTF-8 bytes; JS puts it into DOM elements. HTML/CSS style the card and HUD.
-- `host.js` has no game logic. Target: under ~400 lines.
+- `host.js` has no game logic. Target: under ~550 lines.
 
 **Per frame** (`app.game_frame`): read input → `car.step` → dynamic props step →
 `camera.update` → station proximity → `fx.step` → build draw list (static items cached,
@@ -199,7 +198,8 @@ table. The seed is shown in the URL (`?seed=`) so a table can be shared.
 - "Field of view" is read as camera FOV that changes with speed, plus frustum culling.
 - Portfolio text is shown in HTML over the canvas (crisp, selectable, accessible), with
   the text itself stored in and sent from Blood. Text is not drawn inside the 3D scene.
-- No sound in this version.
+- Sound was left out at first and added on 2026-12-29: package `sound`, imports `snd_*`, exports
+  `game_set_muted` and `game_click`. See "Sound" in `README.md` and the plan's contracts.
 - A "read as list" button exists so the portfolio is usable without playing.
 - The built `.wasm` is committed to the repository for Vercel.
 - The team works in git worktrees and the lead merges their branches into `main`.

@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- All game logic and rendering decisions are in Blood. `web/host.js` has no game logic and stays under ~400 lines.
+- All game logic and rendering decisions are in Blood. `web/host.js` has no game logic and stays under ~550 lines.
 - Only package `host` declares `extern service`s; only package `app` has `@export`s.
 - Cross-package types live in `core`. After Task 0, a shared type or a public signature changes only via the lead.
 - No model, texture or font files: meshes and patterns are generated in code.
@@ -29,7 +29,7 @@ Read `D:\Tools\Blood\share\blood\guide\{language,ffi,packages,traps,ownership,ef
 - Shell setup (bash): `export PATH="/d/Tools/Blood/bin:/c/Program Files/LLVM/bin:$PATH"`.
 - Build from the workspace root: `blood build app --target wasm32-unknown-unknown --emit cdylib -o web/breakfast.wasm`. Fast feedback: `blood check`.
 - External deps (`Dep { name: "math", source: .Blood, caps: [] }`) need `blood pkg lock` once; commit `package.lock`.
-- Imports declared in `host` and called from `app` work when `app` (and any package in between) lists `Dep { name: "host", allow_ffi: true }` and `host` has `ffi: Ffi { symbols: ["gl_*", "ui_*"], common: Link { ld_flags: ["--allow-undefined"] } }`. `app` needs `ffi: Ffi { symbols: ["game_*"] }` for its exports.
+- Imports declared in `host` and called from `app` work when `app` (and any package in between) lists `Dep { name: "host", allow_ffi: true }` and `host` has `ffi: Ffi { symbols: ["gl_*", "ui_*", "snd_*"], common: Link { ld_flags: ["--allow-undefined"] } }`. `app` needs `ffi: Ffi { symbols: ["game_*"] }` for its exports.
 - A function that calls a service declares it: `fn f() needs { host.Gl }`.
 - No mutable globals. Each export does `let .Some(g) = std.hot.try_box_take<Game>(h) else { return }` … `let _ = std.hot.try_box_put<Game>(h, move g)`; `game_init` returns `std.hot.box_new(Game { .. })`.
 - Slices cross the boundary as `(ptr, len)`: Blood `data: [f32]` is JS `(p, n)` → `new Float32Array(memory.buffer, p >>> 0, n >>> 0)`. Strings: pass `std.bytes.of_str(s).view_of()` as `[u8]`. Re-create typed-array views after any call that may grow memory.
@@ -41,7 +41,7 @@ Read `D:\Tools\Blood\share\blood\guide\{language,ffi,packages,traps,ownership,ef
 
 ```
 workspace.blood                 Workspace { members: ["pkg/*"] }
-pkg/host/     host.blood        extern service Gl, extern service Ui
+pkg/host/     host.blood        extern services Gl, Ui, Snd
 pkg/core/     types.blood       shared structs/enums    palette.blood  colours, easing
 pkg/mesh/     build.blood       MeshBuilder, transforms  shapes.blood  box, cylinder, sphere, torus, lathe, ribbon
 pkg/props/    *.blood           one file per family: car, dishes, obstacles, table
@@ -51,6 +51,7 @@ pkg/camera/   camera.blood      chase cam, FOV, frustum
 pkg/fx/       particles.blood   pool + emitters          anim.blood    UV clocks, reflection math
 pkg/gfx/      renderer.blood    passes                   shaders.blood GLSL sources     gpu.blood  mesh upload, programs
 pkg/content/  en.blood tr.blood text                     cards.blood   card markup per section
+pkg/sound/    sounds.blood      synthesis    music.blood  the tune    director.blood  what plays when
 pkg/app/      app.blood         exports, Game, frame loop
 web/          index.html host.js style.css breakfast.wasm
 scripts/build.mjs               sets PATH, runs blood build → web/breakfast.wasm
@@ -94,6 +95,7 @@ ParticleKind enum: Crumb, SugarDust, SkidPuff, Steam, Sparkle, Poof
            ParticleKind.index(k) -> u32, PARTICLE_KIND_COUNT: u32, PARTICLE_KINDS: [ParticleKind; 6]
 EmitRequest{ kind: ParticleKind, pos: Vec3, vel: Vec3, count: u32 }
 PARTICLE_FLOATS = 9                      // u64; pos3, size, rgba, ParticleKind.index as f32
+Hit        { prop: Option<PropKind>, pos: Vec3, speed: f32 }   // what the car struck; prop None is a solid
 Quality    enum: High, Low
 ```
 
@@ -128,7 +130,7 @@ world.station_at(l: core.Layout, p: Vec2) -> Option<u32>            // section i
 world.nearest_on_track(track: core.Track, p: Vec2) -> (Vec2, f32)   // point, yaw along the loop; added
 car.new_car(l: core.Layout) -> core.CarState
 car.step(mut c: core.CarState, inp: core.Input, l: core.Layout, mut dyn: Vec<core.DynProp>,
-         mut emits: Vec<core.EmitRequest>, dt: f32)
+         mut emits: Vec<core.EmitRequest>, mut hits: Vec<core.Hit>, dt: f32)   // appends to emits and hits
 camera.new_camera(aspect: f32) -> core.CameraState
 camera.update(mut cam: core.CameraState, car: core.CarState, focus: Option<Vec2>, dt: f32)
 camera.visible(cam: core.CameraState, center: Vec3, radius: f32) -> bool
@@ -143,6 +145,16 @@ gfx.Renderer.resize(mut r, w: u32, h: u32) needs { host.Gl }
 gfx.Renderer.render(mut r, f: gfx.Frame) needs { host.Gl }
      gfx.Frame { camera: core.CameraState, mirror_camera: core.CameraState, items: [core.DrawItem],
                  particles: [f32], time: f32, mirror_y: f32 }
+sound.Sound enum, sound.SOUNDS in index order, loops first ; sound.Sound.index(s) -> u32 ; SAMPLE_RATE = 22050
+sound.render(s: Sound) -> Vec<f32>                                  // mono, −1..1
+sound.Director.new(c: core.CarState) -> Director
+sound.Director.step(mut d, c: core.CarState, throttle: f32, hits: [core.Hit], dt: f32, mut out: Vec<Play>)
+sound.Director.loops(d) -> [Loop; 4]
+sound.discovery(section: u32, all: bool) -> Vec<Play> ; sound.click() -> Play
+     sound.Play { sound: Sound, gain: f32, rate: f32, pan: f32 } ; sound.Loop { sound: Sound, gain: f32, rate: f32 }
+host.Snd.load(id, sample_rate, samples: [f32]) ; .play(id, gain, rate, pan) ; .set_loop(id, gain, rate) ; .set_master(gain)
+     = "snd_load", "snd_play", "snd_loop", "snd_master"
+exports: game_set_muted(h: u64, muted: u32) ; game_click(h: u64)    // besides those in the spec
 content.card_title(section: u32, lang: u32) -> str ;  content.card_body(section: u32, lang: u32) -> str
 content.ui_text(key: content.UiKey, lang: u32) -> str ;  content.UI_KEYS: [UiKey; N] ; LANG_TR, LANG_EN
 ```
@@ -156,6 +168,7 @@ Conventions the packages rely on:
 - **Camera** (Task 3): `app` sets `cam.aspect`; `camera.update` must use it. When `car.respawned` is true, jump instead of easing.
 - **Effects** (Task 4): `app` calls `fx.ambient` 30 times per second of game time whatever the frame rate. `app` emits `Crumb` and `Sparkle` when a dish is found, and a `Sparkle` now and then over each undiscovered dish, because `fx.ambient` can't know which those are.
 - **Renderer** (Task 4): mesh slots are `PropKind.index` values. `items` holds what the main or the mirrored camera can see. `app` starts at `High`. It drops to `Low` once if the first `game_resize` reports a screen under 500 CSS pixels on its shorter side, or if the first 2 seconds run below 40 fps: it calls `Renderer.destroy`, then `Renderer.new(.Low)` and uploads every mesh again. `destroy` must delete every WebGL object, which the smoke test checks. Extend `destroy` along with `new`.
+- **Sound** (added later): `game_init` renders and loads every sound, then sets the master gain. Each frame, after `visit_stations`, `app` gives the director the car, the throttle and that frame's hits, plays the one-shots it returns and passes on all four loops. A muted game calls neither `play` nor `set_loop`, and has a master gain of 0. The page decides only whether its audio context runs: after a gesture, while the game runs, is visible and isn't muted. Page buttons call `game_click`, not `game_input`, because the button may stop the frames.
 - **Interface text** (Task 5): `app` sends every entry of `UI_KEYS`, numbered by its place in the list, so keys can be added without touching `app`. `game_init` sends the texts and the list before its first WebGL call, so the list is there even if the renderer fails. `ToastFound` and `ToastAll` must stay. Keep `UI_KEYS` in `web/host.js` in the same order.
 - **Sizes** passed to `game_init` and `game_resize` are drawing-buffer pixels. The page calls `game_resize` right after `game_init`, and `dpr` is buffer pixels per CSS pixel.
 
