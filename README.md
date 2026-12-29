@@ -1,5 +1,7 @@
 # Breakfast Table
 
+**Play it: [portfolyo-breakfast.vercel.app](https://portfolyo-breakfast.vercel.app/)**
+
 A portfolio you drive through: a toy car on a breakfast table, with a card of text at each of six dishes. The game and its renderer are written in [Blood](https://blood-lang.org) and compiled to WebAssembly. `web/host.js` passes WebGL2 calls, sound, input and text between the wasm module and the page.
 
 ## Setup
