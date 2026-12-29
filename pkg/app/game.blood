@@ -10,6 +10,9 @@ const SPARKLE_TICKS: u32 = 12
 
 const BOUNCE_TIME: f32 = 0.8
 
+/// Particles raised this close to the start as the car returns belong to its return.
+const RESPAWN_REACH: f32 = 4.0
+
 /// Frame times are averaged over this long at the start to choose the quality level.
 const PROBE_TIME: f32 = 2.0
 const SLOW_FRAME: f32 = 1.0 / 40.0
@@ -54,6 +57,8 @@ pub struct Game {
 }
 
 priv fn new_game(seed: u64, lang: u32, w: u32, h: u32) -> Game needs { host.Gl, host.Ui } {
+    // First, so the page has a list to show if anything after this fails.
+    send_texts(lang)
     let layout = world.generate(seed)
     let quality: core.Quality = if std.num.min(w, h) < SMALL_SCREEN { .Low } else { .High }
     let g = Game {
@@ -84,7 +89,7 @@ priv fn new_game(seed: u64, lang: u32, w: u32, h: u32) -> Game needs { host.Gl, 
     }
     fill_renderer(mut g)
     settle_camera(mut g)
-    send_texts(g)
+    send_progress(g)
     g
 }
 
@@ -167,9 +172,18 @@ priv fn return_to_station(mut g: Game) {
     for s in g.layout.stations {
         if s.section == section {
             let (at, yaw) = world.nearest_on_track(g.layout.track, s.pos)
-            g.car.pos = core.lift(at, 0.0)
+            let to = core.lift(at, 0.0)
+            move_emits(mut g.emits, core.lift(g.layout.spawn, 0.0), to)
+            g.car.pos = to
             g.car.yaw = yaw
         }
+    }
+}
+
+/// Moves the particle requests raised around `from` to the same places around `to`.
+priv fn move_emits(mut emits: Vec<core.EmitRequest>, from: math.Vec3, to: math.Vec3) {
+    for e in mut emits {
+        if e.pos.distance(from) < RESPAWN_REACH { e.pos = e.pos.add(to.sub(from)) }
     }
 }
 

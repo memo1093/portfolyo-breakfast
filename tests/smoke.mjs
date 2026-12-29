@@ -11,12 +11,14 @@ const cards = [];
 const listed = [];
 let progress = null;
 let handle = 0;
+let shadersFail = false;
 let wasm = null;
 
 const count = (name) => calls.get(name) ?? 0;
 const text = (ptr, len) => new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(wasm.memory.buffer, ptr >>> 0, len >>> 0));
 
 const special = {
+  gl_compile_shader: () => { if (shadersFail) throw new Error('shader refused'); },
   gl_check_framebuffer_status: () => FRAMEBUFFER_COMPLETE,
   gl_uniform_matrix4fv(location, ptr, len) {
     assert.equal(len, 16);
@@ -92,5 +94,11 @@ const slow = wasm.game_init(1n, 0, 1600, 900);
 const programs = count('gl_create_program');
 for (let i = 0; i < 40; i += 1) frame(slow, 0.1);
 assert.ok(count('gl_create_program') > programs, 'quality never dropped');
+
+// When the renderer can't start, the page still has the list to show.
+shadersFail = true;
+listed.length = 0;
+assert.throws(() => wasm.game_init(1n, 1, 800, 600), /shader refused/);
+assert.equal(listed.length, 6, 'no list to fall back on');
 
 console.log(`smoke: ok, ${cards.length} card(s), ${drawn()} draw calls`);

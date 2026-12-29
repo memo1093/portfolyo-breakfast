@@ -219,7 +219,9 @@ pub struct Input {
 pub const BUTTON_RESET: u32 = 1
 pub const BUTTON_HOP: u32 = 2
 
-/// `wheel_spin` is an angle; `respawned` is true only for the step that put the car back.
+/// Positive `pitch` puts the nose down, and positive `roll` lifts the car's left side (+x at yaw
+/// 0). The wheels tilt with the body. `wheel_spin` is an angle. `respawned` is true only
+/// for the step that put the car back.
 @derive(Copy)
 pub struct CarState {
     pub pos: math.Vec3

@@ -79,8 +79,7 @@ priv fn push_car(mut items: Vec<core.DrawItem>, c: core.CarState) {
         for end in [-1.0f32, 1.0] {
             // Steering right turns the wheels towards -x, which is a negative yaw.
             let turn = if end > 0.0 { -c.steer * 0.45 } else { 0.0 }
-            let wheel = math.Mat4.from_translation(c.pos)
-                .mul(math.Mat4.from_rotation_y(c.yaw))
+            let wheel = body
                 .mul(math.Mat4.from_translation(math.Vec3.new(side * core.WHEEL_X, core.WHEEL_RADIUS, end * core.WHEEL_Z)))
                 .mul(math.Mat4.from_rotation_y(turn))
                 .mul(math.Mat4.from_rotation_x(c.wheel_spin))

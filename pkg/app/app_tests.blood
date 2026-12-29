@@ -1,0 +1,30 @@
+namespace app
+
+fn parked() -> core.CarState { car.new_car(world.generate(1)) }
+
+test "wheels tilt with the body" {
+    let c = parked()
+    c.pitch = 0.4
+    c.roll = 0.2
+    let items: Vec<core.DrawItem> = []
+    push_car(mut items, c)
+    assert items.len() == 5
+    let up = items[0].model.transform_vector3(math.Vec3.Y)
+    for item in items {
+        // The axle's height above the ground, measured along the body's up axis.
+        let axle = item.model.transform_point3(math.Vec3.new(0.0, core.WHEEL_RADIUS, 0.0))
+        assert (axle.sub(c.pos).dot(up) - core.WHEEL_RADIUS).abs() < 0.001
+    }
+}
+
+test "particles raised at the spawn move with the car, others stay" {
+    let spawn = math.Vec3.new(5.0, 0.0, 5.0)
+    let fall = math.Vec3.new(61.0, -12.0, 0.0)
+    let emits: Vec<core.EmitRequest> = [
+        core.EmitRequest { kind: .Poof, pos: spawn.add(math.Vec3.Y), vel: math.Vec3.ZERO, count: 8 },
+        core.EmitRequest { kind: .Poof, pos: fall, vel: math.Vec3.ZERO, count: 8 },
+    ]
+    move_emits(mut emits, spawn, math.Vec3.new(-20.0, 0.0, 9.0))
+    assert emits[0].pos == math.Vec3.new(-20.0, 1.0, 9.0)
+    assert emits[1].pos == fall
+}
